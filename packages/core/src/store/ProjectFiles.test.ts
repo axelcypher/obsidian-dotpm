@@ -4,6 +4,7 @@ import {
   appendTimesheetEntry,
   defaultProjectDataFields,
   defaultProjectFileNames,
+  filterParticipants,
   isValidDataKey,
   meetingDate,
   meetingFileName,
@@ -66,6 +67,17 @@ describe('participants', () => {
     expect(parseParticipants(text)).toEqual([
       { name: 'M. Muster', role: 'Bauaufsicht', company: 'Stadt Musterstadt', email: 'm.m@example.org', phone: '01234 5678' }
     ])
+  })
+
+  it('filters by every word of the query across all columns', () => {
+    const people = [
+      { name: 'M. Muster', role: 'Bauaufsicht', company: 'Stadt Musterstadt', email: '', phone: '' },
+      { name: 'K. Beispiel', role: 'Balkonanlage', company: 'Beispiel GmbH', email: 'info@example.org', phone: '' }
+    ]
+    expect(filterParticipants(people, 'musterstadt').map((person) => person.name)).toEqual(['M. Muster'])
+    expect(filterParticipants(people, 'gmbh balkon').map((person) => person.name)).toEqual(['K. Beispiel'])
+    expect(filterParticipants(people, '  ')).toHaveLength(2)
+    expect(filterParticipants(people, 'statik')).toEqual([])
   })
 
   it('takes the first column as the name when no heading says so', () => {

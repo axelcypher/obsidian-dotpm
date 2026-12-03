@@ -218,7 +218,7 @@ Everything a client changes goes through the same code the views use and shows u
 
 ## Development
 
-The repo is a pnpm workspace on Node 24. `pnpm dev` builds into the vault named by `VAULT_PATH`; `pnpm check` and `pnpm test` run the linters, the type check and the tests. Releases are built by `.github/workflows/release.yml` when a version tag is pushed.
+The repo is a pnpm workspace on Node 24. `pnpm dev` builds into the vault named by `VAULT_PATH`; `pnpm check` and `pnpm test` run the linters, the type check and the tests. CI comes from the shared Obsidian workflow in [ci-workflows](https://github.com/axelcypher/ci-workflows) (`.github/workflows/ci.yml`): checks on every PR, a `dev` pre-release on pushes to `dev`, and the release with `main.js`, `manifest.json` and `styles.css` when a version tag (`x.y.z`) is pushed on `main`.
 
 ## License
 

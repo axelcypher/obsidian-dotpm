@@ -141,6 +141,16 @@ describe('LocalApi project labels and files', () => {
     ])
   })
 
+  it('numbers a second meeting of the same day and title and keeps the first', async () => {
+    const meeting = { title: 'Abgleich', date: '2026-10-21' }
+    const first = await api.createMeeting(projectId, { ...meeting, content: '- vormittags' })
+    const second = await api.createMeeting(projectId, { ...meeting, content: '- nachmittags' })
+
+    expect(second.path).toBe('Projects/Vogelsang/Meetings/2026-10-21 Abgleich 2.md')
+    expect(app.vault.contentAt(first.path)).toBe('- vormittags')
+    expect(app.vault.contentAt(second.path)).toBe('- nachmittags')
+  })
+
   it('books time into the timesheet, for the default person unless named', async () => {
     await api.logTime(projectId, { hours: 2.5, date: '2026-11-09', activity: 'Entwurf' })
     const sheet = await api.logTime(projectId, { hours: 1, date: '2026-11-10', person: 'Bastian' })

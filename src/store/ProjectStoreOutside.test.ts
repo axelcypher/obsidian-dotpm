@@ -86,15 +86,47 @@ describe('changes made outside the plugin', () => {
     expect(contentAt(PLAN)).toContain('Typed by hand')
   })
 
-  it.fails('BUG DP-9: an edit made within five seconds of a plugin write is missed and overwritten', async () => {
-    await store.updateTask(project, 'alpha', { priority: 'high' })
+  it.each([
+    ['properties', { priority: 'high' }],
+    ['text', { description: 'New text' }]
+  ] as const)('keeps an edit made right after the plugin wrote the %s of the same note', async (_what, patch) => {
+    await store.updateTask(project, 'alpha', patch)
     await vi.advanceTimersByTimeAsync(2000)
     await typeInto(`${TASKS}/alpha.md`, 'Typed by hand')
-    await vi.advanceTimersByTimeAsync(60_000)
+    await edit(`${TASKS}/alpha.md`, (content) => content.replace('status: "todo"', 'status: "done"'))
+    await vi.advanceTimersByTimeAsync(1000)
 
     await store.updateTask(project, 'alpha', { title: 'omega' })
 
     expect(contentAt(`${TASKS}/omega.md`)).toContain('Typed by hand')
+    expect(contentAt(`${TASKS}/omega.md`)).toContain('status: "done"')
+  })
+
+  it('keeps an edit made right after a note was created', async () => {
+    await store.insertTask(project, makeTask({ id: 'gamma', title: 'gamma' }))
+    await typeInto(`${TASKS}/gamma.md`, 'Typed by hand')
+    await vi.advanceTimersByTimeAsync(1000)
+
+    await store.updateTask(project, 'gamma', { title: 'omega' })
+
+    expect(contentAt(`${TASKS}/omega.md`)).toContain('Typed by hand')
+  })
+
+  it('does not read the project again for what it wrote itself', async () => {
+    const parent = await store.createProject('Parent', 'Projects')
+    await vi.advanceTimersByTimeAsync(60_000)
+    const changed: string[] = []
+    store.onProjectChanged((path) => changed.push(path))
+
+    await store.updateTask(project, 'alpha', { priority: 'high' })
+    await store.updateTask(project, 'alpha', { description: 'New text' })
+    await store.updateTask(project, 'alpha', { title: 'omega' })
+    await store.insertTask(project, makeTask({ id: 'gamma', title: 'gamma' }), 'beta')
+    const saves = changed.length
+    await store.repointProjectParent(PLAN, parent.filePath)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(changed.length).toBe(saves)
   })
 
   it.fails('BUG DP-29: an edit Obsidian has not parsed yet when the project is read again is overwritten', async () => {

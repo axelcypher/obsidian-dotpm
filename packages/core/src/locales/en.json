@@ -769,6 +769,7 @@
   "sheet.openFolder": "Open project folder",
   "sheet.setUpDone": "Project data: created {created}, took {folders} from descriptions. The spreadsheets follow in a moment.",
   "sheet.syncDone": "Project data spreadsheets synced.",
+  "sheet.taken": "The spreadsheet in this project folder belongs to “{project}”. Give one of the two projects a folder of its own.",
   "sheet.value": "Value",
   "sort.az": "A to Z",
   "sort.earliest": "Earliest first",

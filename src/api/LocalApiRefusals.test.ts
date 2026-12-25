@@ -181,7 +181,7 @@ describe('what the local API lets a client write', () => {
     expect(await afterRestart().getTask(created.id)).toMatchObject({ ...write, parentId: 'b' })
   })
 
-  it.fails('BUG DP-1: a description with a Subtasks heading is cut off there, though the answer shows it whole', async () => {
+  it('keeps a description with a Subtasks heading whole', async () => {
     const description = 'Intro\n\n## Subtasks\n- [ ] Boxes\n\n## Costs\n300'
     const created = await api.createTask(project.id, { title: 'Moving house', description })
     expect(created.description).toBe(description)

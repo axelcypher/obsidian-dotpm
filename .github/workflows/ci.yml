@@ -1,7 +1,7 @@
 name: CI
 
 # Ruft den Standard-Workflow der Gruppe aus axelcypher/ci-workflows auf (Regeln: homelab-docs, GitHub-Repos nach Gruppen).
-# PR -> Prüfungen und Testbuild · Push dev -> Testbuild · Push main -> Prüfungen · Tag -> Release
+# PR -> Prüfungen und Testbuild · Push dev -> Testbuild · Push main -> Prüfungen, mit neuer Version in manifest.json Release
 # In Repos namens template-* läuft nichts.
 
 on:
@@ -26,6 +26,7 @@ jobs:
     with:
       # Öffentlich: GitHub-hosted. Privat: RUNNER_PROFIL homelab = Docker-Runner, sonst Schalter CI_RUNNER (helen).
       runs-on: ${{ github.event.repository.private && (vars.RUNNER_PROFIL == 'homelab' && '["self-hosted","homelab"]' || vars.CI_RUNNER == 'helen' && '"helen-linux"' || '"ubuntu-latest"') || '"ubuntu-latest"' }}
+      release-on-main: true
       node-version: '24'
       check-command: pnpm check && pnpm test
     secrets: inherit

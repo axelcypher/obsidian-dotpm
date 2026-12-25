@@ -76,6 +76,7 @@ export class FakeVault {
     const entry = this.files.get(file.path)
     if (!entry) throw new Error(`modify: ${file.path} does not exist`)
     entry.content = content
+    touch(file, content)
     bump(this.modifyCount, file.path)
     this.emit('modify', file)
   }
@@ -85,6 +86,7 @@ export class FakeVault {
     if (!entry) throw new Error(`process: ${file.path} does not exist`)
     const next = fn(entry.content)
     entry.content = next
+    touch(file, next)
     bump(this.modifyCount, file.path)
     this.emit('modify', file)
     return next
@@ -96,6 +98,7 @@ export class FakeVault {
     if (this.caseClash(n)) throw new Error('File already exists.')
     const parent = this.ensureFolderForPath(n)
     const file = makeFile(n, parent)
+    touch(file, content)
     this.files.set(n, { file, content })
     parent.children.push(file)
     bump(this.createCount, n)
@@ -355,6 +358,12 @@ function makeFile(path: string, parent: TFolder): TFile {
   const f = new TFile()
   relocateFile(f, path, parent)
   return f
+}
+
+/** Obsidian knows the new change time and size of a note before it reports the change. */
+function touch(file: TFile, content: string): void {
+  const mtime = Math.max(Date.now(), file.stat.mtime + 1)
+  file.stat = { ctime: file.stat.ctime || mtime, mtime, size: content.length }
 }
 
 function relocateFile(f: TFile, path: string, parent: TFolder): void {

@@ -324,7 +324,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(contentAt(note.path)).toContain('Text of the note')
     })
 
-    it.fails('BUG DP-1: an imported note loses everything from its Subtasks heading on', async () => {
+    it('keeps the text of an imported note from a Subtasks heading on', async () => {
       const text = 'Intro\n\n## Subtasks\n- [ ] Boxes\n\n## Costs\n300'
       await importNote(await vault.create('Notes/Moving.md', text), 'move')
 
@@ -339,7 +339,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       await vault.modify(file, `${contentAt(path).trimEnd()}\n\n${text}\n`)
     }
 
-    it.fails('BUG DP-1: text below the subtask list of a task is lost with the next subtask', async () => {
+    it('keeps text below the subtask list of a task when the next subtask comes', async () => {
       await add(project, { id: 'top', title: 'Top' })
       await add(project, { id: 'one', title: 'One' }, 'top')
       await append(`${TASKS}/top.md`, '## Notes\nKeep this')
@@ -350,7 +350,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(contentAt(`${TASKS}/top.md`)).toContain('Keep this')
     })
 
-    it.fails('BUG DP-2: text below the task list of a project is lost with the next task change', async () => {
+    it('keeps text below the task list of a project when a task changes', async () => {
       await add(project, { id: 'one', title: 'One' })
       await append(PLAN, '## Notes\nKeep this')
       const { store: next, project: loaded } = await afterRestart()
@@ -360,7 +360,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(contentAt(PLAN)).toContain('Keep this')
     })
 
-    it.fails('BUG DP-2: a project description is cut off at a heading that starts with Tasks', async () => {
+    it('keeps a project description whole that has a heading starting with Tasks', async () => {
       await store.updateProject(project, { description: 'Goal\n\n## Tasks and roles\nalice: roof' })
       const { store: next, project: loaded } = await afterRestart()
 

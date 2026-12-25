@@ -769,6 +769,7 @@
   "sheet.openFolder": "Projektordner öffnen",
   "sheet.setUpDone": "Projektdaten: {created} angelegt, {folders} aus den Beschreibungen übernommen. Die Excel-Dateien folgen gleich.",
   "sheet.syncDone": "Excel-Projektdaten abgeglichen.",
+  "sheet.taken": "Die Excel-Datei in diesem Projektordner gehört zu „{project}“. Eines der beiden Projekte braucht einen eigenen Ordner.",
   "sheet.value": "Wert",
   "sort.az": "A bis Z",
   "sort.earliest": "Früheste zuerst",

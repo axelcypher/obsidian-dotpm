@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.14.1] - 2026-12-25
+
+### Fixed
+
+- Text below the subtask list of a task note or the task list of a project note was lost the next time the plugin saved the note. Only the list itself is replaced now, and a `## Subtasks` or `## Tasks` heading with your own text below it stays as it is.
+- An edit made in a note within five seconds after the plugin had saved it could be overwritten by the next change on the board
+- Two projects that name the same project folder no longer overwrite each other's project data: the spreadsheet stays with the first one, and the other one's overview says so
+- A project data note that was just created, or created again after it was deleted, no longer empties a spreadsheet that is filled in, but takes the values from it
+
 ## [2.14.0] - 2026-11-09
 
 ### Added

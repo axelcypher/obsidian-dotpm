@@ -4,7 +4,8 @@ import { isNoteProperty } from './ProjectFiles'
 /*
  * Keeping a project's data note and its spreadsheet in step. Both sides are compared by a
  * fingerprint of their values; whichever changed since the last sync wins, and when both
- * did, the newer file. Everything here is pure; reading and writing happen elsewhere.
+ * did, the newer file. Only a note without any values never wins over a sheet. Everything
+ * here is pure; reading and writing happen elsewhere.
  */
 
 export type ProjectDataValue = string | number | boolean | null
@@ -121,6 +122,8 @@ export interface SheetSyncInput {
   path: string
   noteHash: string
   noteMtime: number
+  /** Whether the note holds nothing yet but the project folder. */
+  noteEmpty: boolean
   /** Null while there is no sheet yet. */
   sheetMtime: number | null
 }
@@ -129,12 +132,14 @@ export interface SheetSyncInput {
 export function sheetSyncAction(input: SheetSyncInput): SheetSyncAction {
   const { state, sheetMtime } = input
   if (sheetMtime === null) return 'write-sheet'
-  const newer: SheetSyncAction = input.noteMtime >= sheetMtime ? 'write-sheet' : 'read-sheet'
+  // A note just made is the newer file, and would empty a sheet that is filled in already.
+  const followNote: SheetSyncAction = input.noteEmpty ? 'read-sheet' : 'write-sheet'
+  const newer: SheetSyncAction = input.noteMtime >= sheetMtime ? followNote : 'read-sheet'
   if (!state || state.path !== input.path) return newer
   const noteChanged = input.noteHash !== state.hash
   const sheetChanged = sheetMtime !== state.mtime
   if (noteChanged && sheetChanged) return newer
-  if (noteChanged) return 'write-sheet'
+  if (noteChanged) return followNote
   if (sheetChanged) return 'read-sheet'
   return 'none'
 }

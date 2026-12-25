@@ -61,7 +61,7 @@ describe('changedValues', () => {
 
 describe('sheetSyncAction', () => {
   const state: ProjectSheetState = { path: 'Z:\\P\\Projektdaten.xlsx', mtime: 100, hash: 'aaaa' }
-  const base = { state, path: state.path, noteHash: 'aaaa', noteMtime: 50, sheetMtime: 100 }
+  const base = { state, path: state.path, noteHash: 'aaaa', noteMtime: 50, noteEmpty: false, sheetMtime: 100 }
 
   it('writes a missing sheet', () => {
     expect(sheetSyncAction({ ...base, sheetMtime: null })).toBe('write-sheet')
@@ -85,6 +85,15 @@ describe('sheetSyncAction', () => {
     expect(sheetSyncAction({ ...base, state: undefined, noteMtime: 300 })).toBe('write-sheet')
     expect(sheetSyncAction({ ...base, state: undefined, noteMtime: 50 })).toBe('read-sheet')
     expect(sheetSyncAction({ ...base, path: 'Y:\\neu.xlsx', noteMtime: 50 })).toBe('read-sheet')
+  })
+
+  it('never lets a note without values win over a sheet', () => {
+    const empty = { ...base, noteHash: 'bbbb', noteMtime: 300, noteEmpty: true }
+    expect(sheetSyncAction({ ...empty, state: undefined })).toBe('read-sheet')
+    expect(sheetSyncAction(empty)).toBe('read-sheet')
+    expect(sheetSyncAction({ ...empty, sheetMtime: 200 })).toBe('read-sheet')
+    expect(sheetSyncAction({ ...empty, sheetMtime: null })).toBe('write-sheet')
+    expect(sheetSyncAction({ ...empty, noteHash: 'aaaa' })).toBe('none')
   })
 })
 

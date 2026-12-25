@@ -311,27 +311,76 @@ describe('ProjectDataSync', () => {
     expect(existsSync(sheetIn(root))).toBe(false)
   })
 
-  it.fails('BUG DP-3: two projects naming the same project folder overwrite each other', async () => {
-    const garden = await store.createProject('Garden', 'Projects')
-    index.build()
-    await writeNote(house, `${folderLine(root)}\nclient: alice\nplot: 7`, LATER)
-    await writeNote(garden, `${folderLine(root)}\nclient: bob\nplot: 12`)
+  describe('two projects that name the same project folder', () => {
+    let garden: Project
 
-    await sync.syncAll()
+    beforeEach(async () => {
+      garden = await store.createProject('Garden', 'Projects')
+      index.build()
+      await writeNote(house, `${folderLine(root)}\nclient: alice\nplot: 7`, LATER)
+      await writeNote(garden, `${folderLine(root)}\nclient: bob\nplot: 12`)
+    })
 
-    expect([noteOf(house).client, noteOf(garden).client]).toEqual(['alice', 'bob'])
+    const clients = (): unknown[] => [noteOf(house).client, noteOf(garden).client]
+
+    it('leaves the sheet to the first one and tells the second', async () => {
+      await sync.sync(house.filePath)
+      await sync.syncAll()
+
+      expect(clients()).toEqual(['alice', 'bob'])
+      expect(readSheet(sheetIn(root)).client).toBe('alice')
+      expect(sync.status(house.filePath)?.ok).toBe(true)
+      expect(sync.status(garden.filePath)).toEqual({ ok: false, message: t('sheet.taken', { project: 'House' }) })
+    })
+
+    it('goes on with the first one when both had the sheet before', async () => {
+      const state = { path: sheetIn(root), mtime: 1, hash: '' }
+      settings.projectDataSheets = { [house.filePath]: { ...state }, [garden.filePath]: { ...state } }
+
+      await sync.syncAll()
+
+      expect(clients()).toEqual(['alice', 'bob'])
+      expect(readSheet(sheetIn(root)).client).toBe('alice')
+    })
+
+    it('hands the sheet over once the first one has another folder', async () => {
+      const other = join(root, 'other')
+      mkdirSync(other)
+      await sync.sync(house.filePath)
+      await sync.syncAll()
+
+      await writeNote(house, `${folderLine(other)}\nclient: alice\nplot: 7`, LATER)
+      await writeNote(garden, `${folderLine(root)}\nclient: bob\nplot: 12`, new Date())
+      await sync.syncAll()
+
+      expect(clients()).toEqual(['alice', 'bob'])
+      expect([readSheet(sheetIn(other)).client, readSheet(sheetIn(root)).client]).toEqual(['alice', 'bob'])
+      expect(sync.status(garden.filePath)?.ok).toBe(true)
+    })
   })
 
-  it.fails('BUG DP-24: a data note just created empties the filled sheet already lying in the folder', async () => {
+  it('fills a data note just created from the sheet already lying in the folder', async () => {
     saveInExcel(sheetIn(root), { [FOLDER]: root, client: 'alice', plot: 7 }, EARLIER)
     await writeNote(house, `${folderLine(root)}\nclient:\nplot:`, LATER)
 
     await sync.sync(house.filePath)
 
-    expect([noteOf(house).client, readSheet(sheetIn(root)).client]).toContain('alice')
+    expect(noteOf(house)).toMatchObject({ client: 'alice', plot: 7 })
+    expect(readSheet(sheetIn(root))).toMatchObject({ client: 'alice', plot: 7 })
   })
 
-  it.fails('BUG DP-24: a data note made anew after the old one was trashed empties the sheet', async () => {
+  it('stays with its folder when the sheet in there still names another one', async () => {
+    saveInExcel(sheetIn(root), { [FOLDER]: join(root, 'template'), client: 'alice', plot: 7 }, EARLIER)
+    await writeNote(house, folderLine(root), LATER)
+
+    await sync.sync(house.filePath)
+    await sync.sync(house.filePath)
+
+    expect(noteOf(house)).toMatchObject({ [FOLDER]: root, client: 'alice' })
+    expect(readSheet(sheetIn(root))).toMatchObject({ [FOLDER]: root, client: 'alice' })
+  })
+
+  it('fills a data note made anew after the old one was trashed from the sheet', async () => {
     await writeNote(house, `${folderLine(root)}\nclient: alice\nplot: 7`)
     await sync.sync(house.filePath)
     const note = files.file(house.filePath, 'data')
@@ -341,6 +390,7 @@ describe('ProjectDataSync', () => {
 
     await sync.sync(house.filePath)
 
-    expect([noteOf(house).client, readSheet(sheetIn(root)).client]).toContain('alice')
+    expect(noteOf(house)).toMatchObject({ client: 'alice', plot: 7 })
+    expect(readSheet(sheetIn(root))).toMatchObject({ client: 'alice', plot: 7 })
   })
 })

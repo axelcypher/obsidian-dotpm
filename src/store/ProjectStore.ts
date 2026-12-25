@@ -126,6 +126,9 @@ function fileNameFromPath(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '')
 }
 
+/** What Obsidian itself goes by to see that a note changed. */
+const fileVersion = ({ stat }: TFile): string => `${stat.mtime}/${stat.size}`
+
 /**
  * All read/write operations against the vault. A project owns a folder:
  * `Projects/<name>/<name>.md` holds its metadata and `Projects/<name>/_tasks/<slug>.md`
@@ -158,9 +161,14 @@ export class ProjectStore implements TaskSource {
   private reloadTimers = new Map<string, number>()
   private static readonly RELOAD_DEBOUNCE_MS = 300
 
-  /** Paths we wrote ourselves, timestamped, so vault listeners can ignore the echo. */
+  /** Paths we created, moved or removed ourselves, timestamped, so vault listeners can ignore the echo. */
   private selfWrites = new Map<string, number>()
   private static readonly SELF_WRITE_WINDOW_MS = 5000
+
+  /** Notes with a write of ours under way, and how many of them. */
+  private writing = new Map<string, number>()
+  /** Each note as our last write left it. */
+  private written = new Map<string, string>()
 
   private static readonly MAX_SCHEDULE_ROUNDS = 10
 
@@ -251,6 +259,25 @@ export class ProjectStore implements TaskSource {
     return ts !== undefined && Date.now() - ts < ProjectStore.SELF_WRITE_WINDOW_MS
   }
 
+  /** Every write of ours into a note goes through here, so that its echo is told from an edit made right after it. */
+  private async ownWrite(path: string, write: () => Promise<unknown>): Promise<void> {
+    this.markSelfWrite(path)
+    this.writing.set(path, (this.writing.get(path) ?? 0) + 1)
+    try {
+      await write()
+    } finally {
+      const others = (this.writing.get(path) ?? 1) - 1
+      if (others) this.writing.set(path, others)
+      else this.writing.delete(path)
+      const file = this.app.vault.getAbstractFileByPath(path)
+      if (file instanceof TFile) this.written.set(path, fileVersion(file))
+    }
+  }
+
+  private isOwnWrite(file: TFile): boolean {
+    return this.writing.has(file.path) || this.written.get(file.path) === fileVersion(file)
+  }
+
   onProjectChanged(handler: (path: string) => void): () => void {
     this.changeHandlers.add(handler)
     return () => this.changeHandlers.delete(handler)
@@ -264,7 +291,11 @@ export class ProjectStore implements TaskSource {
   registerVaultSync(plugin: Plugin): void {
     const onChange = (file: TAbstractFile): void => this.syncPath(file.path)
     plugin.registerEvent(this.app.vault.on('create', onChange))
-    plugin.registerEvent(this.app.vault.on('modify', onChange))
+    plugin.registerEvent(
+      this.app.vault.on('modify', (file) => {
+        if (file instanceof TFile && !this.isOwnWrite(file)) this.scheduleReload(file.path)
+      })
+    )
     plugin.registerEvent(this.app.vault.on('delete', onChange))
     plugin.registerEvent(
       this.app.vault.on('rename', (file, oldPath) => {
@@ -339,10 +370,13 @@ export class ProjectStore implements TaskSource {
     }
   }
 
-  /** An external write landed: reload the live project so every holder sees it. */
   private syncPath(path: string): void {
+    if (!this.peekSelfWrite(path)) this.scheduleReload(path)
+  }
+
+  /** An external write landed: reload the live project so every holder sees it. */
+  private scheduleReload(path: string): void {
     if (this.projectCache.size === 0) return
-    if (this.peekSelfWrite(path)) return
     for (const key of this.projectCache.keys()) {
       if (path === key || path.startsWith(projectTaskFolder(this.app, key) + '/')) {
         const pending = this.reloadTimers.get(key)
@@ -715,26 +749,26 @@ export class ProjectStore implements TaskSource {
 
       const file = this.app.vault.getAbstractFileByPath(project.filePath)
       if (file instanceof TFile) {
-        this.markSelfWrite(project.filePath)
-        await this.app.vault.process(file, (content) => {
-          const parsed = parseFrontmatter(content)
-          if (parsed.kind === 'malformed') throw new UnreadableNoteError(project.filePath)
-          const frontmatter = parsed.kind === 'frontmatter' ? parsed.frontmatter : null
-          if (!this.hydratedBodies.has(project)) {
-            project.description = projectDescription(frontmatter ?? {}, parsed.body)
-          }
-          return serializeProject(
-            project,
-            this.statusesFor(project),
-            this.refsFor(project, project.filePath),
-            foreignFrontmatter(frontmatter, PROJECT_FRONTMATTER_KEYS)
-          )
-        })
+        await this.ownWrite(project.filePath, () =>
+          this.app.vault.process(file, (content) => {
+            const parsed = parseFrontmatter(content)
+            if (parsed.kind === 'malformed') throw new UnreadableNoteError(project.filePath)
+            const frontmatter = parsed.kind === 'frontmatter' ? parsed.frontmatter : null
+            if (!this.hydratedBodies.has(project)) {
+              project.description = projectDescription(frontmatter ?? {}, parsed.body)
+            }
+            return serializeProject(
+              project,
+              this.statusesFor(project),
+              this.refsFor(project, project.filePath),
+              foreignFrontmatter(frontmatter, PROJECT_FRONTMATTER_KEYS)
+            )
+          })
+        )
         this.hydratedBodies.add(project)
       } else {
         const content = serializeProject(project, this.statusesFor(project), this.refsFor(project, project.filePath))
-        this.markSelfWrite(project.filePath)
-        await this.app.vault.create(project.filePath, content)
+        await this.ownWrite(project.filePath, () => this.app.vault.create(project.filePath, content))
         this.hydratedBodies.add(project)
       }
       // A project saved before it was ever loaded (creation, migration) becomes the
@@ -825,13 +859,14 @@ export class ProjectStore implements TaskSource {
       if (kind === 'fm' && previousPath && !renamed) {
         const existing = this.app.vault.getAbstractFileByPath(filePath)
         if (existing instanceof TFile) {
-          this.markSelfWrite(filePath)
           const next = buildTaskFrontmatter(task, project, parentTask, this.refsFor(project, filePath, planned))
-          await this.app.fileManager.processFrontMatter(existing, (fm: Record<string, unknown>) => {
-            const foreign = foreignFrontmatter(fm, TASK_FRONTMATTER_KEYS)
-            for (const k of Object.keys(fm)) Reflect.deleteProperty(fm, k)
-            Object.assign(fm, next, foreign)
-          })
+          await this.ownWrite(filePath, () =>
+            this.app.fileManager.processFrontMatter(existing, (fm: Record<string, unknown>) => {
+              const foreign = foreignFrontmatter(fm, TASK_FRONTMATTER_KEYS)
+              for (const k of Object.keys(fm)) Reflect.deleteProperty(fm, k)
+              Object.assign(fm, next, foreign)
+            })
+          )
           return
         }
         // File is missing; fall through and recreate it.
@@ -844,23 +879,24 @@ export class ProjectStore implements TaskSource {
       }
 
       if (existing instanceof TFile) {
-        this.markSelfWrite(filePath)
-        await this.app.vault.process(existing, (content) => {
-          const parsed = parseFrontmatter(content)
-          if (parsed.kind === 'malformed') throw new UnreadableNoteError(filePath)
-          const frontmatter = parsed.kind === 'frontmatter' ? parsed.frontmatter : null
-          if (!this.hydratedBodies.has(task)) {
-            task.description = stripAutoGeneratedContent(parsed.body)
-          }
-          return serializeTask(
-            task,
-            project,
-            parentTask,
-            this.statusesFor(project),
-            this.refsFor(project, filePath, planned),
-            foreignFrontmatter(frontmatter, TASK_FRONTMATTER_KEYS)
-          )
-        })
+        await this.ownWrite(filePath, () =>
+          this.app.vault.process(existing, (content) => {
+            const parsed = parseFrontmatter(content)
+            if (parsed.kind === 'malformed') throw new UnreadableNoteError(filePath)
+            const frontmatter = parsed.kind === 'frontmatter' ? parsed.frontmatter : null
+            if (!this.hydratedBodies.has(task)) {
+              task.description = stripAutoGeneratedContent(parsed.body)
+            }
+            return serializeTask(
+              task,
+              project,
+              parentTask,
+              this.statusesFor(project),
+              this.refsFor(project, filePath, planned),
+              foreignFrontmatter(frontmatter, TASK_FRONTMATTER_KEYS)
+            )
+          })
+        )
       } else {
         let foreign: Record<string, unknown> = {}
         const oldFile = previousPath ? this.app.vault.getAbstractFileByPath(previousPath) : null
@@ -878,8 +914,7 @@ export class ProjectStore implements TaskSource {
           this.refsFor(project, filePath, planned),
           foreign
         )
-        this.markSelfWrite(filePath)
-        await this.app.vault.create(filePath, content)
+        await this.ownWrite(filePath, () => this.app.vault.create(filePath, content))
       }
       task.filePath = filePath
       this.hydratedBodies.add(task)
@@ -962,10 +997,11 @@ export class ProjectStore implements TaskSource {
   async repointProjectParent(childPath: string, parentPath: string): Promise<void> {
     const child = this.app.vault.getAbstractFileByPath(childPath)
     if (!(child instanceof TFile)) return
-    this.markSelfWrite(childPath)
-    await this.app.fileManager.processFrontMatter(child, (fm: Record<string, unknown>) => {
-      fm.parent = `[[${parentPath.replace(/\.md$/, '')}]]`
-    })
+    await this.ownWrite(childPath, () =>
+      this.app.fileManager.processFrontMatter(child, (fm: Record<string, unknown>) => {
+        fm.parent = `[[${parentPath.replace(/\.md$/, '')}]]`
+      })
+    )
     const live = await this.projectCache.get(childPath)
     if (live) live.parentPath = parentPath
   }
@@ -1007,10 +1043,11 @@ export class ProjectStore implements TaskSource {
       ([key, value]) => JSON.stringify(current?.[key] ?? null) === JSON.stringify(value)
     )
     if (unchanged) return
-    this.markSelfWrite(file.path)
-    await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      Object.assign(fm, next)
-    })
+    await this.ownWrite(file.path, () =>
+      this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+        Object.assign(fm, next)
+      })
+    )
   }
 
   async insertTask(project: Project, task: Task, parentId: string | null = null): Promise<void> {

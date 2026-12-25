@@ -225,12 +225,26 @@ export class ProjectDataSync {
       this.setStatus(projectPath, { ok: false, message: t('sheet.folderMissing', { folder: location.folder }) })
       return
     }
+    const owner = this.sheetOwner(location.path)
+    if (owner !== undefined && owner !== projectPath) {
+      this.warn(projectPath, t('sheet.taken', { project: this.projectTitle(owner) }))
+      return
+    }
+    const folderKey = plugin.settings.projectFolderProperty
     const rows = this.rows(plugin.app.metadataCache.getFileCache(note)?.frontmatter ?? {})
     const noteValues = rowValues(rows)
     const noteHash = projectDataHash(noteValues)
+    const noteEmpty = rows.every((row) => row.key === folderKey || row.value === null)
     const sheetMtime = await this.mtime(location)
     const state = plugin.settings.projectDataSheets[projectPath]
-    let action = sheetSyncAction({ state, path: location.path, noteHash, noteMtime: note.stat.mtime, sheetMtime })
+    let action = sheetSyncAction({
+      state,
+      path: location.path,
+      noteHash,
+      noteMtime: note.stat.mtime,
+      noteEmpty,
+      sheetMtime
+    })
     // A sheet written in an older layout is written again once nothing else is pending.
     if (action === 'none' && state?.layout !== SHEET_LAYOUT) action = 'write-sheet'
 
@@ -245,6 +259,8 @@ export class ProjectDataSync {
       if (state && state.path !== location.path) await this.dropVaultCopy(state.path)
     } else if (action === 'read-sheet' && sheetMtime !== null) {
       const changes = changedValues(noteValues, readProjectDataWorkbook(await this.read(location), this.labels()))
+      // A sheet never synced at this place may be a copy that still names the folder it came from.
+      if (state?.path !== location.path) Reflect.deleteProperty(changes, folderKey)
       let hash = noteHash
       if (Object.keys(changes).length) {
         await plugin.app.fileManager.processFrontMatter(note, (frontmatter: Record<string, unknown>) => {
@@ -256,6 +272,18 @@ export class ProjectDataSync {
       await this.saveState(projectPath, { path: location.path, mtime: sheetMtime, hash, layout: state?.layout })
     }
     this.setStatus(projectPath, { ok: true, message: '' })
+  }
+
+  /** The project that got this sheet first and still uses it: one sheet can't hold the data of two. */
+  private sheetOwner(path: string): string | undefined {
+    const same = (other: string | undefined): boolean => other?.toLowerCase() === path.toLowerCase()
+    return Object.entries(this.plugin.settings.projectDataSheets).find(
+      ([project, state]) => same(state.path) && same(this.location(project)?.path)
+    )?.[0]
+  }
+
+  private projectTitle(projectPath: string): string {
+    return this.plugin.index.projectRef(projectPath)?.title ?? projectPath
   }
 
   /** A sheet the plugin wrote into the vault before the project got a folder outside it. */
@@ -276,6 +304,13 @@ export class ProjectDataSync {
     for (const handler of this.statusHandlers) handler(projectPath)
   }
 
+  /** Says so once, and again only after a sync has worked in between. */
+  private warn(projectPath: string, message: string): void {
+    const wasOk = this.statuses.get(projectPath)?.ok !== false
+    this.setStatus(projectPath, { ok: false, message })
+    if (wasOk) new Notice(`${this.projectTitle(projectPath)}: ${message}`)
+  }
+
   /** A sheet open in Excel can't be written; that settles itself once it is closed. */
   private fail(projectPath: string, e: unknown): void {
     const code = errorCode(e)
@@ -283,9 +318,7 @@ export class ProjectDataSync {
     const message = locked
       ? t('sheet.locked')
       : t('sheet.failed', { error: e instanceof Error ? e.message : String(e) })
-    const wasOk = this.statuses.get(projectPath)?.ok !== false
-    this.setStatus(projectPath, { ok: false, message })
-    if (wasOk) new Notice(`${this.plugin.index.projectRef(projectPath)?.title ?? projectPath}: ${message}`)
+    this.warn(projectPath, message)
     if (!locked) console.error('[PM] Project data sheet sync failed:', e)
   }
 

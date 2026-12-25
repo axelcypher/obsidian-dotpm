@@ -78,6 +78,15 @@ describe('VaultIndex', () => {
     expect(index.projectPaths()).toEqual(['Projects/Roadmap.md'])
   })
 
+  it('does not take a folder for an excluded one because its name starts the same', async () => {
+    await vault.create('Projects/Roadmap.md', projectNote('p1', 'Roadmap'))
+    await vault.create('Projects 2025/Old roadmap.md', projectNote('p2', 'Old roadmap'))
+    settings = { ...settings, excludedFolders: ['Projects/'] }
+    index.build()
+
+    expect(index.projectPaths()).toEqual(['Projects 2025/Old roadmap.md'])
+  })
+
   it('attributes tasks to their project by location', async () => {
     await vault.create('Projects/Roadmap.md', projectNote('p1', 'Roadmap'))
     await vault.create('Projects/Roadmap_tasks/one.md', taskNote('t1', 'One', 'p1'))
@@ -87,6 +96,16 @@ describe('VaultIndex', () => {
     const refs = index.taskRefs('Projects/Roadmap.md')
     expect(refs.map((r) => r.id).sort()).toEqual(['t1', 't2'])
     expect(refs.find((r) => r.id === 't2')?.archived).toBe(true)
+  })
+
+  it('attributes a task to the project whose folder it was moved into, whatever its projectId says', async () => {
+    await vault.create('Projects/Roadmap.md', projectNote('p1', 'Roadmap'))
+    await vault.create('Projects/Garden.md', projectNote('p2', 'Garden'))
+    await vault.create('Projects/Garden_tasks/one.md', taskNote('t1', 'One', 'p1'))
+    index.build()
+
+    expect(index.taskRefs('Projects/Garden.md').map((r) => r.id)).toEqual(['t1'])
+    expect(index.taskRefs('Projects/Roadmap.md')).toEqual([])
   })
 
   it('attributes a task moved out of the task folder by its projectId', async () => {

@@ -142,6 +142,14 @@ describe('moveTaskInTree', () => {
     expect(tasks.map((t) => t.id)).toEqual(['b', 'c', 'a'])
   })
 
+  it('moves a task down to between two siblings', () => {
+    const tasks = [task({ id: 'a' }), task({ id: 'b' }), task({ id: 'c' }), task({ id: 'd' })]
+    expect(moveTaskInTree(tasks, 'a', 'c', 'before')).toBe(true)
+    expect(tasks.map((t) => t.id)).toEqual(['b', 'a', 'c', 'd'])
+    expect(moveTaskInTree(tasks, 'b', 'c', 'after')).toBe(true)
+    expect(tasks.map((t) => t.id)).toEqual(['a', 'c', 'b', 'd'])
+  })
+
   it('recurses into subtask lists', () => {
     const tasks = [task({ id: 'p', subtasks: [task({ id: 'x' }), task({ id: 'y' })] })]
     expect(moveTaskInTree(tasks, 'y', 'x', 'before')).toBe(true)

@@ -188,6 +188,23 @@ describe('project round-trip', () => {
     expect(project.teamMembers).toEqual(['Alice', 'Bob'])
   })
 
+  it('preserves every setting a project overrides, switched off ones included', () => {
+    const p = makeProject('P', 'Projects/P.md')
+    p.config = {
+      statuses: [{ id: 'open', label: 'Open', color: '#112233', icon: 'circle', complete: false }],
+      priorities: [{ id: 'high', label: 'High', color: '#445566', icon: 'flame' }],
+      hiddenCustomFields: ['cost'],
+      defaultView: 'kanban',
+      autoSchedule: false,
+      pullForwardOnEarlyFinish: false,
+      autoArchiveDays: 0,
+      showSubtreeConnections: false,
+      lineBorders: 'none'
+    }
+
+    expect(roundTripProject(p).project.config).toEqual(p.config)
+  })
+
   it('keeps the description out of the properties and reads it back from the note', () => {
     const p = makeProject('P', 'Projects/P.md')
     p.description = 'Line one.\n\nLine two.'

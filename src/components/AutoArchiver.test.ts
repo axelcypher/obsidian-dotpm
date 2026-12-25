@@ -98,6 +98,32 @@ describe('AutoArchiver', () => {
     expect(archived(project, task)).toBe(true)
   })
 
+  it('leaves a project alone that switched archiving off for itself', async () => {
+    settings.autoArchiveDays = 7
+    const project = await store.createProject('Roadmap', 'Projects')
+    const old = await addTask(project, 'Old', done(daysAgo(30)))
+    await store.updateProject(project, { config: { autoArchiveDays: 0 } })
+    index.build()
+
+    await archiver.check()
+
+    expect(archived(project, old)).toBe(false)
+  })
+
+  it('leaves that project alone while another one is swept', async () => {
+    settings.autoArchiveDays = 7
+    const off = await store.createProject('Roadmap', 'Projects')
+    const kept = await addTask(off, 'Old', done(daysAgo(30)))
+    await store.updateProject(off, { config: { autoArchiveDays: 0 } })
+    const on = await store.createProject('Website', 'Projects')
+    const swept = await addTask(on, 'Launch', done(daysAgo(30)))
+    index.build()
+
+    await archiver.check()
+
+    expect([archived(off, kept), archived(on, swept)]).toEqual([false, true])
+  })
+
   it('runs once a day', async () => {
     settings.autoArchiveDays = 7
     settings.lastAutoArchiveDate = today().toString()

@@ -26,6 +26,8 @@ describe('writeXlsx', () => {
     expect(sheet['C1']).toMatchObject({ t: 'b', v: true })
     expect(sheet['D1']).toBeUndefined()
     expect(sheet['E1']).toMatchObject({ v: ' x ' })
+    // SheetJS reads a bare ampersand as well, Excel calls the file damaged.
+    expect(strFromU8(unzipSync(data)['xl/worksheets/sheet1.xml'])).toContain('A &amp; &lt;B&gt;')
   })
 
   it('drops control characters XML does not allow, keeping line breaks', () => {

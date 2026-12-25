@@ -1,7 +1,7 @@
 import type { App } from 'obsidian'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeFakeApp } from '#test/fakeVault'
-import { projectFolderOf, projectPathForTaskPath, projectTaskFolder } from './vaultFs'
+import { ensureFolder, projectFolderOf, projectPathForTaskPath, projectTaskFolder } from './vaultFs'
 
 async function vaultWith(paths: string[]): Promise<App> {
   const { app, vault } = makeFakeApp()
@@ -68,5 +68,18 @@ describe('projectTaskFolder', () => {
     const app = await vaultWith(['Roadmap/Roadmap.md'])
     expect(projectTaskFolder(app, 'Roadmap/Roadmap.md')).toBe('Roadmap/_tasks')
     expect(projectTaskFolder(app, 'Roadmap.md')).toBe('Roadmap_tasks')
+  })
+})
+
+describe('ensureFolder', () => {
+  it('accepts a folder that differs only in capitals', async () => {
+    const app = await vaultWith(['Projects/'])
+    await expect(ensureFolder(app, 'projects')).resolves.toBeUndefined()
+  })
+
+  it('passes on every other reason a folder cannot be created for', async () => {
+    const app = await vaultWith([])
+    vi.spyOn(app.vault, 'createFolder').mockRejectedValue(new Error('EACCES: permission denied'))
+    await expect(ensureFolder(app, 'Projects')).rejects.toThrow('permission denied')
   })
 })

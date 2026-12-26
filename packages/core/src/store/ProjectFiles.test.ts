@@ -56,7 +56,7 @@ describe('markdown tables', () => {
 
   it('strips links, emphasis and line breaks from a cell', () => {
     expect(plainCell('**Name** <br>_Rolle_')).toBe('Name Rolle')
-    expect(plainCell('[mail@soest.de](mailto:mail@soest.de)')).toBe('mail@soest.de')
+    expect(plainCell('[mail@example.org](mailto:mail@example.org)')).toBe('mail@example.org')
     expect(plainCell('[[Max Muster|Max]]')).toBe('Max')
   })
 })
@@ -66,34 +66,34 @@ describe('participants', () => {
     const text = [
       '| Rolle | Name | Firma | Telefon | E-Mail |',
       '| --- | --- | --- | --- | --- |',
-      '| Bauaufsicht | **M. Rövekamp** | Stadt Soest | 02921 1234 | [m.r@soest.de](mailto:m.r@soest.de) |',
+      '| Bauaufsicht | **M. Muster** | Stadt Musterstadt | 01234 5678 | [m.m@example.org](mailto:m.m@example.org) |',
       '|  |  |  |  |  |'
     ].join('\n')
     expect(parseParticipants(text)).toEqual([
-      { name: 'M. Rövekamp', role: 'Bauaufsicht', company: 'Stadt Soest', email: 'm.r@soest.de', phone: '02921 1234' }
+      { name: 'M. Muster', role: 'Bauaufsicht', company: 'Stadt Musterstadt', email: 'm.m@example.org', phone: '01234 5678' }
     ])
   })
 
   it('filters by every word of the query across all columns', () => {
     const people = [
-      { name: 'M. Rövekamp', role: 'Bauaufsicht', company: 'Stadt Soest', email: '', phone: '' },
-      { name: 'K. Eickhoff', role: 'Balkonanlage', company: 'Eickhoff GmbH', email: 'info@eick.de', phone: '' }
+      { name: 'M. Muster', role: 'Bauaufsicht', company: 'Stadt Musterstadt', email: '', phone: '' },
+      { name: 'K. Beispiel', role: 'Balkonanlage', company: 'Beispiel GmbH', email: 'info@example.org', phone: '' }
     ]
-    expect(filterParticipants(people, 'soest').map((person) => person.name)).toEqual(['M. Rövekamp'])
-    expect(filterParticipants(people, 'gmbh balkon').map((person) => person.name)).toEqual(['K. Eickhoff'])
+    expect(filterParticipants(people, 'musterstadt').map((person) => person.name)).toEqual(['M. Muster'])
+    expect(filterParticipants(people, 'gmbh balkon').map((person) => person.name)).toEqual(['K. Beispiel'])
     expect(filterParticipants(people, '  ')).toHaveLength(2)
     expect(filterParticipants(people, 'statik')).toEqual([])
   })
 
   it('adds a participant under the right headings, filling a template row', () => {
     setLocale('de')
-    const person = { name: 'K. Eickhoff', role: 'Balkon', company: 'Eickhoff GmbH', email: 'info@eick.de', phone: '' }
+    const person = { name: 'K. Beispiel', role: 'Balkon', company: 'Beispiel GmbH', email: 'info@example.org', phone: '' }
     const fromTemplate = appendParticipant(participantsTemplate(), person)
     expect(fromTemplate).not.toContain('|  |  |')
     expect(parseParticipants(fromTemplate)).toEqual([person])
     const custom = '| Rolle | Name |\n| --- | --- |\n| Statik | Anna |\n'
     expect(appendParticipant(custom, person)).toBe(
-      '| Rolle | Name |\n| --- | --- |\n| Statik | Anna |\n| Balkon | K. Eickhoff |\n'
+      '| Rolle | Name |\n| --- | --- |\n| Statik | Anna |\n| Balkon | K. Beispiel |\n'
     )
     expect(parseParticipants(appendParticipant('', person))).toEqual([person])
   })
@@ -246,11 +246,11 @@ describe('project data', () => {
   it('groups the filled fields in field order, with unknown properties last', () => {
     const groups = projectDataGroups(
       fields,
-      { 'bauherr-name': 'Jonas Vogelsang', 'grundstueck-flur': 4, 'bauherr-telefon': '', tags: ['x'], baujahr: 1912 },
+      { 'bauherr-name': 'Erika Beispiel', 'grundstueck-flur': 4, 'bauherr-telefon': '', tags: ['x'], baujahr: 1912 },
       'Weitere Angaben'
     )
     expect(groups).toEqual([
-      { name: 'Bauherr', items: [{ key: 'bauherr-name', label: 'Name', value: 'Jonas Vogelsang' }] },
+      { name: 'Bauherr', items: [{ key: 'bauherr-name', label: 'Name', value: 'Erika Beispiel' }] },
       { name: 'Grundstück', items: [{ key: 'grundstueck-flur', label: 'Flur', value: '4' }] },
       { name: 'Weitere Angaben', items: [{ key: 'baujahr', label: 'baujahr', value: '1912' }] }
     ])

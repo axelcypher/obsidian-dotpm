@@ -11,9 +11,9 @@ const labels: ProjectDataSheetLabels = {
 }
 
 const rows = [
-  { group: 'Projekt', label: 'Projektordner', key: 'projektordner', value: 'Z:\\Projekte\\BS5' },
-  { group: 'Projekt', label: 'Kürzel', key: 'projekt-code', value: 'BS5' },
-  { group: 'Bauherr', label: 'Straße', key: 'bauherr-straße', value: 'Buchenstraße 15' },
+  { group: 'Projekt', label: 'Projektordner', key: 'projektordner', value: 'Z:\\Projekte\\MW1' },
+  { group: 'Projekt', label: 'Kürzel', key: 'projekt-code', value: 'MW1' },
+  { group: 'Bauherr', label: 'Straße', key: 'bauherr-straße', value: 'Musterweg 1' },
   { group: 'Baugrundstück', label: 'Flur', key: 'grundstueck-flur', value: 2 },
   { group: 'Baugrundstück', label: 'Grundstücksgröße', key: 'grundstueck-groesse', value: null }
 ]
@@ -24,9 +24,9 @@ const sheetRows = (data: Uint8Array, name: string): unknown[][] =>
 describe('project data workbook', () => {
   it('reads back what it wrote, numbers as numbers and empty cells as empty', () => {
     expect(readProjectDataWorkbook(writeProjectDataWorkbook(rows, labels), labels)).toEqual({
-      projektordner: 'Z:\\Projekte\\BS5',
-      'projekt-code': 'BS5',
-      'bauherr-straße': 'Buchenstraße 15',
+      projektordner: 'Z:\\Projekte\\MW1',
+      'projekt-code': 'MW1',
+      'bauherr-straße': 'Musterweg 1',
       'grundstueck-flur': 2,
       'grundstueck-groesse': null
     })
@@ -35,10 +35,10 @@ describe('project data workbook', () => {
   it('lays out a heading per group, then label, key and value in B to D', () => {
     expect(sheetRows(writeProjectDataWorkbook(rows, labels), 'Projektdaten')).toEqual([
       ['Projekt', null, null, null],
-      [null, 'Projektordner', 'projektordner', 'Z:\\Projekte\\BS5'],
-      [null, 'Kürzel', 'projekt-code', 'BS5'],
+      [null, 'Projektordner', 'projektordner', 'Z:\\Projekte\\MW1'],
+      [null, 'Kürzel', 'projekt-code', 'MW1'],
       ['Bauherr', null, null, null],
-      [null, 'Straße', 'bauherr-straße', 'Buchenstraße 15'],
+      [null, 'Straße', 'bauherr-straße', 'Musterweg 1'],
       ['Baugrundstück', null, null, null],
       [null, 'Flur', 'grundstueck-flur', 2],
       [null, 'Grundstücksgröße', 'grundstueck-groesse', null]
@@ -66,7 +66,7 @@ describe('project data workbook', () => {
       'grundstueck-flur',
       'grundstueck-groesse'
     ])
-    expect(merge[1]).toEqual(['Z:\\Projekte\\BS5', 'BS5', 'Buchenstraße 15', 2, null])
+    expect(merge[1]).toEqual(['Z:\\Projekte\\MW1', 'MW1', 'Musterweg 1', 2, null])
   })
 
   it('still reads a sheet with headings over its columns, wherever they are', () => {
@@ -85,12 +85,12 @@ describe('project data workbook', () => {
   it('reads a sheet laid out by hand without headings, key and value in C and D', () => {
     const book = utils.book_new()
     const sheet = utils.aoa_to_sheet([
-      [null, 'Kürzel', 'projekt-code', 'BS5'],
+      [null, 'Kürzel', 'projekt-code', 'MW1'],
       ['Bauherr'],
-      [null, 'Ort', 'bauherr-ort', 'Welver']
+      [null, 'Ort', 'bauherr-ort', 'Musterdorf']
     ])
     utils.book_append_sheet(book, sheet, 'Projektdaten')
     const data = new Uint8Array(write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer)
-    expect(readProjectDataWorkbook(data, labels)).toEqual({ 'projekt-code': 'BS5', 'bauherr-ort': 'Welver' })
+    expect(readProjectDataWorkbook(data, labels)).toEqual({ 'projekt-code': 'MW1', 'bauherr-ort': 'Musterdorf' })
   })
 })

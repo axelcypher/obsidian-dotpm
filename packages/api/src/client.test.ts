@@ -31,7 +31,7 @@ describe('HttpApi', () => {
   it('reaches project labels and files over HTTP', async () => {
     expect((await api.setProjectStatus('p1', { status: 'planned' })).status).toBe('planned')
     expect((await api.setProjectTypes('p1', { types: ['extension'] })).types).toEqual(['extension'])
-    expect((await api.updateProjectData('p1', { values: { 'projekt-code': 'BS5' } })).rows).toHaveLength(1)
+    expect((await api.updateProjectData('p1', { values: { 'projekt-code': 'MW1' } })).rows).toHaveLength(1)
     expect(await api.addParticipant('p1', { name: 'Anna' })).toHaveLength(1)
     expect((await api.createMeeting('p1', { title: 'Abgleich' })).title).toBe('Abgleich')
     expect((await api.logTime('p1', { hours: 3 })).total).toBe(3)

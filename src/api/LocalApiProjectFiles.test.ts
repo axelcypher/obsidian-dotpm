@@ -74,7 +74,7 @@ describe('LocalApi project labels and files', () => {
   beforeEach(async () => {
     let store: ProjectStore
     ;({ api, app, store, index } = newApi())
-    const project = await store.createProject('Vogelsang', 'Projects')
+    const project = await store.createProject('Beispielhaus', 'Projects')
     index.build()
     projectId = project.id
   })
@@ -84,7 +84,7 @@ describe('LocalApi project labels and files', () => {
 
   it('sets status and types by id or label and lists them on the project', async () => {
     expect((await api.setProjectStatus(projectId, { status: 'On hold' })).status).toBe('on-hold')
-    expect(await read('Projects/Vogelsang/Vogelsang.md')).toMatch(/status: "?on-hold"?/)
+    expect(await read('Projects/Beispielhaus/Beispielhaus.md')).toMatch(/status: "?on-hold"?/)
     const typed = await api.setProjectTypes(projectId, { types: ['Conversion', 'conversion', 'listed-building'] })
     expect(typed.types).toEqual(['conversion', 'listed-building'])
     expect(typed.projectTypes.map((type) => type.id)).toContain('new-build')
@@ -96,19 +96,19 @@ describe('LocalApi project labels and files', () => {
 
   it('writes project data into the data note and reads it back with the folder first', async () => {
     const written = await api.updateProjectData(projectId, {
-      values: { 'bauherr-name': 'Jonas Vogelsang', projektordner: 'Z:\\Projekte\\HVO', baujahr: 1912 }
+      values: { 'bauherr-name': 'Erika Beispiel', projektordner: 'Z:\\Projekte\\MUS', baujahr: 1912 }
     })
-    expect(written.folder).toBe('Z:\\Projekte\\HVO')
+    expect(written.folder).toBe('Z:\\Projekte\\MUS')
     expect(written.rows.map((row) => [row.key, row.value])).toEqual([
-      ['projektordner', 'Z:\\Projekte\\HVO'],
-      ['bauherr-name', 'Jonas Vogelsang'],
+      ['projektordner', 'Z:\\Projekte\\MUS'],
+      ['bauherr-name', 'Erika Beispiel'],
       ['grundstueck-flur', null],
       ['baujahr', 1912]
     ])
-    expect(await read('Projects/Vogelsang/Project data.md')).toMatch(/bauherr-name: "?Jonas Vogelsang"?/)
+    expect(await read('Projects/Beispielhaus/Project data.md')).toMatch(/bauherr-name: "?Erika Beispiel"?/)
     expect((await api.getProjectData(projectId)).rows[1]).toMatchObject({
       key: 'bauherr-name',
-      value: 'Jonas Vogelsang'
+      value: 'Erika Beispiel'
     })
     const emptied = await api.updateProjectData(projectId, { values: { 'bauherr-name': null } })
     expect(emptied.rows[1]).toMatchObject({ key: 'bauherr-name', value: null })
@@ -116,9 +116,9 @@ describe('LocalApi project labels and files', () => {
 
   it('adds participants to the table and lists them', async () => {
     expect(await api.listParticipants(projectId)).toEqual([])
-    await api.addParticipant(projectId, { name: 'M. Rövekamp', role: 'Bauaufsicht', company: 'Stadt Soest' })
-    const all = await api.addParticipant(projectId, { name: 'K. Eickhoff', email: 'info@eick.de' })
-    expect(all.map((person) => person.name)).toEqual(['M. Rövekamp', 'K. Eickhoff'])
+    await api.addParticipant(projectId, { name: 'M. Muster', role: 'Bauaufsicht', company: 'Stadt Musterstadt' })
+    const all = await api.addParticipant(projectId, { name: 'K. Beispiel', email: 'info@example.org' })
+    expect(all.map((person) => person.name)).toEqual(['M. Muster', 'K. Beispiel'])
     expect(await api.listParticipants(projectId)).toEqual(all)
   })
 
@@ -130,7 +130,7 @@ describe('LocalApi project labels and files', () => {
       content: '- Dach'
     })
     expect(latest).toMatchObject({
-      path: 'Projects/Vogelsang/Meetings/2026-11-09 Abgleich Bauherr.md',
+      path: 'Projects/Beispielhaus/Meetings/2026-11-09 Abgleich Bauherr.md',
       date: '2026-11-09',
       title: 'Abgleich Bauherr',
       content: '- Dach'
@@ -146,7 +146,7 @@ describe('LocalApi project labels and files', () => {
     const first = await api.createMeeting(projectId, { ...meeting, content: '- vormittags' })
     const second = await api.createMeeting(projectId, { ...meeting, content: '- nachmittags' })
 
-    expect(second.path).toBe('Projects/Vogelsang/Meetings/2026-10-21 Abgleich 2.md')
+    expect(second.path).toBe('Projects/Beispielhaus/Meetings/2026-10-21 Abgleich 2.md')
     expect(app.vault.contentAt(first.path)).toBe('- vormittags')
     expect(app.vault.contentAt(second.path)).toBe('- nachmittags')
   })
@@ -181,7 +181,7 @@ describe('LocalApi project labels and files', () => {
       content: '- neu'
     })
     expect(renamed).toMatchObject({
-      path: 'Projects/Vogelsang/Meetings/2026-11-09 Abgleich Statik.md',
+      path: 'Projects/Beispielhaus/Meetings/2026-11-09 Abgleich Statik.md',
       title: 'Abgleich Statik',
       content: '- neu'
     })

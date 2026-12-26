@@ -19,13 +19,13 @@ describe('projectDataRows', () => {
   it('lists the folder, every field filled or not, then other properties', () => {
     const rows = projectDataRows(
       fields,
-      { projektordner: 'Z:\\Projekte\\HVO', 'bauherr-name': ' Jonas ', 'bplan-grz': 0.4, baujahr: 1912, tags: ['x'] },
+      { projektordner: 'Z:\\Projekte\\MUS', 'bauherr-name': ' Erika ', 'bplan-grz': 0.4, baujahr: 1912, tags: ['x'] },
       folder,
       'Weitere Angaben'
     )
     expect(rows).toEqual([
-      { group: 'Projekt', label: 'Projektordner', key: 'projektordner', value: 'Z:\\Projekte\\HVO' },
-      { group: 'Bauherr', label: 'Name', key: 'bauherr-name', value: 'Jonas' },
+      { group: 'Projekt', label: 'Projektordner', key: 'projektordner', value: 'Z:\\Projekte\\MUS' },
+      { group: 'Bauherr', label: 'Name', key: 'bauherr-name', value: 'Erika' },
       { group: 'B-Plan', label: 'GRZ', key: 'bplan-grz', value: 0.4 },
       { group: 'Weitere Angaben', label: 'baujahr', key: 'baujahr', value: 1912 }
     ])
@@ -100,17 +100,17 @@ describe('sheetSyncAction', () => {
 describe('projectFolderFromText', () => {
   it('reads the target of a file link, decoded, with backslashes', () => {
     const text =
-      '## Projektdaten\n\n- Projektordner: [Z:\\Projekte\\___Aquise\\HVO Um_Anbau EFH Vogelsang Welver](file:///Z:/Projekte/___Aquise/HVO%20Um_Anbau%20EFH%20Vogelsang%20Welver)\n- LPH aktuell: 4'
-    expect(projectFolderFromText(text)).toBe('Z:\\Projekte\\___Aquise\\HVO Um_Anbau EFH Vogelsang Welver')
+      '## Projektdaten\n\n- Projektordner: [Z:\\Projekte\\___Akquise\\MUS Um_Anbau EFH Beispielhaus Musterdorf](file:///Z:/Projekte/___Akquise/MUS%20Um_Anbau%20EFH%20Beispielhaus%20Musterdorf)\n- LPH aktuell: 4'
+    expect(projectFolderFromText(text)).toBe('Z:\\Projekte\\___Akquise\\MUS Um_Anbau EFH Beispielhaus Musterdorf')
   })
 
   it('prefers the link over a label that is no path', () => {
-    const text = 'Projektordner: [projekte//K62](file:///Z:\\Projekte\\K62%20Sanierung%20MFH%20Kölner%20Ring)'
-    expect(projectFolderFromText(text)).toBe('Z:\\Projekte\\K62 Sanierung MFH Kölner Ring')
+    const text = 'Projektordner: [projekte//M12](file:///Z:\\Projekte\\M12%20Sanierung%20MFH%20Bürgerweg)'
+    expect(projectFolderFromText(text)).toBe('Z:\\Projekte\\M12 Sanierung MFH Bürgerweg')
   })
 
   it('takes a plain path and drops a trailing separator', () => {
-    expect(projectFolderFromText('**Projektordner:** Z:/Projekte/BS1/')).toBe('Z:\\Projekte\\BS1')
+    expect(projectFolderFromText('**Projektordner:** Z:/Projekte/MW1/')).toBe('Z:\\Projekte\\MW1')
     expect(projectFolderFromText('Project folder: /mnt/projects/bs1')).toBe('/mnt/projects/bs1')
   })
 

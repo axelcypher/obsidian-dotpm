@@ -198,11 +198,11 @@ describe('createMcpHandler', () => {
   it('reads and writes project data, participants, meetings and the timesheet', async () => {
     expect(
       parsed(
-        await call('update_project_data', { projectId: 'p1', values: { 'bauherr-name': 'Jonas', 'bplan-grz': 0.4 } })
+        await call('update_project_data', { projectId: 'p1', values: { 'bauherr-name': 'Erika', 'bplan-grz': 0.4 } })
       )
     ).toMatchObject({
       rows: [
-        { key: 'bauherr-name', value: 'Jonas' },
+        { key: 'bauherr-name', value: 'Erika' },
         { key: 'bplan-grz', value: 0.4 }
       ]
     })

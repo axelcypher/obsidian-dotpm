@@ -190,9 +190,9 @@ describe('createRouter', () => {
       types: ['conversion']
     })
     expect(
-      (await json('PATCH', '/v1/projects/p1/data', { body: { values: { 'bauherr-ort': 'Welver' } } })).body
+      (await json('PATCH', '/v1/projects/p1/data', { body: { values: { 'bauherr-ort': 'Musterdorf' } } })).body
     ).toMatchObject({
-      rows: [{ key: 'bauherr-ort', value: 'Welver' }]
+      rows: [{ key: 'bauherr-ort', value: 'Musterdorf' }]
     })
     expect((await json('GET', '/v1/projects/p1/data')).body).toMatchObject({ projectId: 'p1' })
     expect(

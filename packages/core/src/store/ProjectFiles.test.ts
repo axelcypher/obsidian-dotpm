@@ -70,7 +70,13 @@ describe('participants', () => {
       '|  |  |  |  |  |'
     ].join('\n')
     expect(parseParticipants(text)).toEqual([
-      { name: 'M. Muster', role: 'Bauaufsicht', company: 'Stadt Musterstadt', email: 'm.m@example.org', phone: '01234 5678' }
+      {
+        name: 'M. Muster',
+        role: 'Bauaufsicht',
+        company: 'Stadt Musterstadt',
+        email: 'm.m@example.org',
+        phone: '01234 5678'
+      }
     ])
   })
 
@@ -87,7 +93,13 @@ describe('participants', () => {
 
   it('adds a participant under the right headings, filling a template row', () => {
     setLocale('de')
-    const person = { name: 'K. Beispiel', role: 'Balkon', company: 'Beispiel GmbH', email: 'info@example.org', phone: '' }
+    const person = {
+      name: 'K. Beispiel',
+      role: 'Balkon',
+      company: 'Beispiel GmbH',
+      email: 'info@example.org',
+      phone: ''
+    }
     const fromTemplate = appendParticipant(participantsTemplate(), person)
     expect(fromTemplate).not.toContain('|  |  |')
     expect(parseParticipants(fromTemplate)).toEqual([person])

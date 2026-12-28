@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renaming a task no longer breaks the dependencies of the tasks waiting on it or its place among its siblings, and a note renamed by hand no longer keeps its project from being saved when another note holds the name of its title
 - Duplicating a task that had not been opened since the start left the copy without its description
 - Over the local API, a refused task move no longer leaves the task under the new parent, and a refused meeting rename no longer replaces the minutes
+- A date typed as 24.12.2026 in a task note no longer stops auto-scheduling for the whole project; only that task is left out
 
 ## [2.14.1] - 2026-12-25
 

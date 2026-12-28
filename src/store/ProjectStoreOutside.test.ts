@@ -348,7 +348,7 @@ describe('changes made outside the plugin', () => {
     expect(contentAt(`${TASKS}/East.md`)).toContain('Text of the second')
   })
 
-  it.fails('BUG DP-11: a project does not load when two of its tasks name each other as parent', async () => {
+  it('loads a project in which two tasks name each other as parent', async () => {
     await edit(`${TASKS}/alpha.md`, (content) => content.replace('parentId:', 'parentId: "[[beta|beta]]"'))
     await edit(`${TASKS}/beta.md`, (content) => content.replace('parentId:', 'parentId: "[[alpha|alpha]]"'))
 

@@ -645,55 +645,54 @@ export class ProjectStore implements TaskSource {
       }
     }
 
-    for (const [taskId, sids] of subtaskIdsMap) {
-      const task = taskMap.get(taskId)
-      if (!task) continue
-      task.subtasks = []
-      // A list holding both a link to a task and its bare id resolves to one id twice.
+    // A task hangs in one place only: where its own note says, or failing that where a
+    // list names it. The two disagree after a move that was cut off half-way.
+    const topLevel = refListToIds(this.app, topLevelRefs, projectPath, idByPath)
+    const parentOf = new Map<string, string>()
+    for (const [pid, sids] of subtaskIdsMap) {
+      for (const sid of sids) if (taskMap.has(sid) && !parentOf.has(sid)) parentOf.set(sid, pid)
+    }
+    for (const id of topLevel) parentOf.delete(id)
+    for (const [id, pid] of parentIdMap) if (taskMap.has(pid)) parentOf.set(id, pid)
+
+    // Tasks that name each other as parent would never end; the first one goes to the top.
+    for (const id of new Set([...topLevel, ...taskMap.keys()])) {
       const seen = new Set<string>()
-      for (const sid of sids) {
-        if (seen.has(sid)) continue
-        const sub = taskMap.get(sid)
-        if (!sub) continue
-        task.subtasks.push(sub)
-        seen.add(sid)
+      let above = parentOf.get(id)
+      while (above !== undefined && above !== id && !seen.has(above)) {
+        seen.add(above)
+        above = parentOf.get(above)
       }
+      if (above !== id) continue
+      parentOf.delete(id)
+      console.warn(`[PM] Circular parent on task "${taskMap.get(id)?.title}" (${id}); listing it at the top level`)
     }
 
-    // Re-parent orphans from the parentId in their own file.
-    const childIds = new Set<string>()
-    for (const t of taskMap.values()) {
-      for (const s of t.subtasks) childIds.add(s.id)
+    const placed = new Set<string>()
+    for (const [pid, sids] of subtaskIdsMap) {
+      for (const sid of sids) {
+        const sub = taskMap.get(sid)
+        // A list holding both a link to a task and its bare id resolves to one id twice.
+        if (!sub || placed.has(sid) || parentOf.get(sid) !== pid) continue
+        taskMap.get(pid)?.subtasks.push(sub)
+        placed.add(sid)
+      }
     }
-    for (const [taskId, pid] of parentIdMap) {
-      if (childIds.has(taskId)) continue
+    for (const [id, pid] of parentOf) {
+      const task = taskMap.get(id)
       const parent = taskMap.get(pid)
-      if (!parent) continue
-      const task = taskMap.get(taskId)
-      if (!task) continue
+      if (placed.has(id) || !task || !parent) continue
       parent.subtasks.push(task)
-      childIds.add(taskId)
-      if (!subtaskIdsMap.has(pid)) subtaskIdsMap.set(pid, [])
-      const sids = subtaskIdsMap.get(pid)
-      if (sids && !sids.includes(taskId)) sids.push(taskId)
-      console.warn(
-        `[PM] Self-healed orphan: re-parented task "${task.title}" (${taskId}) under "${parent.title}" (${pid})`
-      )
+      placed.add(id)
+      console.warn(`[PM] Self-healed orphan: re-parented task "${task.title}" (${id}) under "${parent.title}" (${pid})`)
     }
 
     const result: Task[] = []
-    const pushed = new Set<string>()
-    for (const id of refListToIds(this.app, topLevelRefs, projectPath, idByPath)) {
-      if (pushed.has(id)) continue
+    for (const id of [...topLevel, ...taskMap.keys()]) {
       const task = taskMap.get(id)
-      if (task) {
-        result.push(task)
-        pushed.add(id)
-      }
-    }
-    for (const task of taskMap.values()) {
-      if (pushed.has(task.id)) continue
-      if (!childIds.has(task.id)) result.push(task)
+      if (!task || placed.has(id)) continue
+      result.push(task)
+      placed.add(id)
     }
 
     return result

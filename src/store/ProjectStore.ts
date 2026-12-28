@@ -57,6 +57,7 @@ import {
   ensureFolder,
   findIgnoringCase,
   folderOf,
+  freeChildPath,
   keepProjectStorageWithNote,
   moveTaskAttachmentFolder,
   projectFolderOf,
@@ -902,7 +903,7 @@ export class ProjectStore implements TaskSource {
     for (const [id] of dirty) {
       const entry = project.taskIndex.get(id)
       if (!entry) continue // deleted after being marked dirty
-      const { task, parentId } = entry
+      const { task } = entry
       const targetFolder = task.archived ? normalizePath(folder + '/Archive') : folder
       if (task.archived) hasArchived = true
       // A task with no file yet is named after its title, numbered when another note
@@ -918,10 +919,8 @@ export class ProjectStore implements TaskSource {
 
       // A note that gets a new name takes the links to it along.
       if (task.filePath && task.filePath !== path) {
-        if (parentId) dirty.set(parentId, 'full')
-        for (const sub of task.subtasks) dirty.set(sub.id, 'full')
-        for (const other of project.taskIndex.values()) {
-          if (other.task.dependencies.includes(id) && !dirty.has(other.task.id)) dirty.set(other.task.id, 'fm')
+        for (const [other, kind] of this.linkingTasks(project, task)) {
+          if (dirty.get(other) !== 'full') dirty.set(other, kind)
         }
         links.push(...this.dependencyLinksElsewhere(project, task))
       }
@@ -969,6 +968,18 @@ export class ProjectStore implements TaskSource {
     if (path === previousPath || folderOf(previousPath) !== folder) return path
     const holder = findIgnoringCase(this.app, path)
     return claimed.has(path) || (holder && holder.path !== previousPath) ? previousPath : path
+  }
+
+  /** The tasks of the project whose notes link to this one, and what of them that link needs written. */
+  private linkingTasks(project: Project, task: Task): Map<string, DirtyKind> {
+    const linking = new Map<string, DirtyKind>()
+    for (const other of project.taskIndex.values()) {
+      if (other.task.dependencies.includes(task.id)) linking.set(other.task.id, 'fm')
+    }
+    const parentId = findParentId(project, task.id)
+    if (parentId) linking.set(parentId, 'full')
+    for (const sub of task.subtasks) linking.set(sub.id, 'full')
+    return linking
   }
 
   /** The links by which tasks of other projects wait on this one, read while they still resolve. */
@@ -1676,21 +1687,40 @@ export class ProjectStore implements TaskSource {
     await this.saveProject(project)
   }
 
+  /** Moves the notes of these tasks and their subtasks, and has every link one breaks written again. */
+  private async moveWithLinks(project: Project, taskIds: string[], move: (taskId: string) => Promise<void>) {
+    const linkTo = ({ filePath, title }: Task): string | null =>
+      filePath ? refLink(this.app, filePath, title, project.filePath) : null
+    const tasks = taskIds.map((id) => findTaskById(project, id)).filter((task): task is Task => task !== null)
+    const before = flattenTasks(tasks).map(({ task }) => ({
+      task,
+      link: linkTo(task),
+      elsewhere: this.dependencyLinksElsewhere(project, task)
+    }))
+    for (const id of taskIds) await move(id)
+    for (const { task, link, elsewhere } of before) {
+      if (linkTo(task) === link) continue
+      for (const [id, kind] of this.linkingTasks(project, task)) this.markDirty(project, [id], kind)
+      await this.rewriteForeignLinks(elsewhere)
+    }
+  }
+
   async archiveTask(project: Project, taskId: string): Promise<void> {
-    await doArchiveTask(this.app, project, taskId, (path) => this.markSelfWrite(path))
-    await this.saveProject(project)
+    await this.archiveTasks(project, [taskId])
   }
 
   /** Archives several tasks, and their subtrees, in one save. */
   async archiveTasks(project: Project, taskIds: string[]): Promise<void> {
-    for (const taskId of taskIds) {
-      await doArchiveTask(this.app, project, taskId, (path) => this.markSelfWrite(path))
-    }
+    await this.moveWithLinks(project, taskIds, (id) =>
+      doArchiveTask(this.app, project, id, (path) => this.markSelfWrite(path))
+    )
     await this.saveProject(project)
   }
 
   async unarchiveTask(project: Project, taskId: string): Promise<void> {
-    await doUnarchiveTask(this.app, project, taskId, (path) => this.markSelfWrite(path))
+    await this.moveWithLinks(project, [taskId], (id) =>
+      doUnarchiveTask(this.app, project, id, (path) => this.markSelfWrite(path))
+    )
     await this.saveProject(project)
   }
 
@@ -1742,14 +1772,7 @@ export class ProjectStore implements TaskSource {
   }
 
   private uniqueChildPath(folder: string, fileName: string, claimed?: ReadonlySet<string>): string {
-    const dot = fileName.lastIndexOf('.')
-    const base = dot > 0 ? fileName.slice(0, dot) : fileName
-    const ext = dot > 0 ? fileName.slice(dot) : ''
-    let candidate = normalizePath(`${folder}/${base}${ext}`)
-    for (let n = 1; claimed?.has(candidate) || findIgnoringCase(this.app, candidate); n++) {
-      candidate = normalizePath(`${folder}/${base} ${n}${ext}`)
-    }
-    return candidate
+    return freeChildPath(this.app, folder, fileName, claimed)
   }
 
   async deleteProject(project: Project): Promise<void> {

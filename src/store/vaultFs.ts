@@ -156,6 +156,18 @@ export function findIgnoringCase(app: App, path: string): TAbstractFile | null {
   return current
 }
 
+/** A path in the folder that no note holds and nothing has claimed, numbered when the name is taken. */
+export function freeChildPath(app: App, folder: string, fileName: string, claimed?: ReadonlySet<string>): string {
+  const dot = fileName.lastIndexOf('.')
+  const base = dot > 0 ? fileName.slice(0, dot) : fileName
+  const ext = dot > 0 ? fileName.slice(dot) : ''
+  let candidate = normalizePath(`${folder}/${base}${ext}`)
+  for (let n = 1; claimed?.has(candidate) || findIgnoringCase(app, candidate); n++) {
+    candidate = normalizePath(`${folder}/${base} ${n}${ext}`)
+  }
+  return candidate
+}
+
 /**
  * `getAbstractFileByPath` is case-sensitive while macOS and Windows filesystems are not,
  * so a settings value of `projects` misses an existing `Projects/` and `createFolder` then

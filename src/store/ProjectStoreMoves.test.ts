@@ -145,7 +145,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(roof.archived ?? false).toBe(false)
     })
 
-    it.fails('BUG DP-5: a task cannot be archived beside an archived one of the same title', async () => {
+    it('archives a task beside an archived one of the same title', async () => {
       await add(project, { id: 'first', title: 'Weekly report' })
       await store.archiveTask(project, 'first')
       await add(project, { id: 'second', title: 'Weekly report' })
@@ -153,6 +153,26 @@ describe('notes that move, go or come in from elsewhere', () => {
       await store.archiveTask(project, 'second')
 
       expect((await afterRestart()).project.tasks.map((task) => task.archived)).toEqual([true, true])
+    })
+
+    it('keeps the links to a task that gets a number in the archive', async () => {
+      await add(project, { id: 'first', title: 'Report', description: 'Text of the first' })
+      await store.archiveTask(project, 'first')
+      await add(project, { id: 'second', title: 'Report', description: 'Text of the second' })
+      await add(project, { id: 'part', title: 'Part' }, 'second')
+      await add(project, { id: 'waiting', title: 'Waiting', dependencies: ['second'] })
+
+      await store.archiveTask(project, 'second')
+
+      expect(contentAt(`${TASKS}/Archive/report.md`)).toContain('Text of the first')
+      expect(contentAt(`${TASKS}/Archive/report 1.md`)).toContain('Text of the second')
+      const { project: loaded } = await afterRestart()
+      expect(loaded.tasks.find((task) => task.id === 'waiting')?.dependencies).toEqual(['second'])
+      expect(findParentId(loaded, 'part')).toBe('second')
+
+      await store.unarchiveTask(project, 'first')
+      await store.unarchiveTask(project, 'second')
+      expect(taskNotes('Projects/Plan')).toEqual(['part.md', 'report 1.md', 'report.md', 'waiting.md'])
     })
 
     it('keeps a task waiting on a renamed one waiting on it', async () => {

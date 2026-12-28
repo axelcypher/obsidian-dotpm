@@ -11,7 +11,7 @@ describe('the daily archiving', () => {
     vi.restoreAllMocks()
   })
 
-  it.fails('BUG DP-5: stops at a task whose namesake is archived already, every project after it included', async () => {
+  it('goes on past a task whose namesake is archived already', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const app = makeFakeApp({ liveMetadataCache: true }).app as unknown as App
     const settings: PMSettings = { ...structuredClone(DEFAULT_SETTINGS), autoArchiveDays: 7, autoSchedule: false }

@@ -2,7 +2,7 @@ import type { App } from 'obsidian'
 import { TFile, normalizePath } from 'obsidian'
 import { type Project, type Task, findTaskById } from '@dotpm/core'
 import type { TaskRef } from './VaultIndex'
-import { ensureFolder, moveTaskAttachmentFolder, projectTaskFolder } from './vaultFs'
+import { ensureFolder, freeChildPath, moveTaskAttachmentFolder, projectTaskFolder } from './vaultFs'
 
 function subtree(task: Task): Task[] {
   return [task, ...task.subtasks.flatMap(subtree)]
@@ -22,13 +22,13 @@ async function moveTaskFile(
 
   const fileName = task.filePath.split('/').pop()
   if (!fileName) return false
-  const newPath = normalizePath(targetFolder + '/' + fileName)
-  if (newPath === task.filePath) return true
+  if (normalizePath(targetFolder + '/' + fileName) === task.filePath) return true
 
   const file = app.vault.getAbstractFileByPath(task.filePath)
   if (!(file instanceof TFile)) return false
 
   const oldPath = task.filePath
+  const newPath = freeChildPath(app, targetFolder, fileName)
   markSelfWrite(oldPath)
   markSelfWrite(newPath)
   markSelfWrite(oldPath.replace(/\.md$/, ''))

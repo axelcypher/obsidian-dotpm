@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A date typed as 24.12.2026 in a task note no longer stops auto-scheduling for the whole project; only that task is left out
 - A title typed as a bare number in a note no longer keeps its project from being saved
 - A date typed as a real date into the project data spreadsheet no longer loses a day in time zones east of Greenwich
+- A task can be archived beside an archived one of the same title, so the daily archiving no longer stops at a recurring task and leaves out every project after it
 
 ## [2.14.1] - 2026-12-25
 

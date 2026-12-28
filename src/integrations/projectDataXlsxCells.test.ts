@@ -75,7 +75,7 @@ describe('cells typed into the project data sheet', () => {
     }
   )
 
-  it.fails('BUG DP-20: a sheet without group headings is read one column too far to the right', () => {
+  it('reads a sheet without group headings by the same columns', () => {
     const values = readCells({ B1: key('Client'), C1: key('client'), D1: { t: 's', v: 'alice' } })
 
     expect(values).toEqual({ client: 'alice' })

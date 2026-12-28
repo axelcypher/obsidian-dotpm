@@ -147,6 +147,33 @@ describe('appendYaml', () => {
     expect(lines).toEqual(['list: ["a", "b"]', 'empty: []'])
   })
 
+  it('writes any name and any list so that it reads back the same', () => {
+    const value = {
+      'Costs: net': 5,
+      '#1': 'a',
+      '- x': 'b',
+      'say "hi"': 'c',
+      'back\\slash': 'd',
+      '010': 'e',
+      null: 'f',
+      'Größe in m': 'g',
+      ' padded ': 'h',
+      list: [null, 'north', { a: 1 }],
+      nested: [[1, 2], []],
+      objects: [{ 'a: b': 1, c: null }, { c: 'x' }],
+      withEmpty: [{}, { a: 1 }]
+    }
+    const lines: string[] = []
+
+    appendYaml(lines, value, 0)
+
+    expect(lines).toContain('Größe in m: "g"')
+    expect(parseFrontmatter(`---\n${lines.join('\n')}\n---\n`)).toMatchObject({
+      kind: 'frontmatter',
+      frontmatter: value
+    })
+  })
+
   it('emits nested blocks for arrays of objects', () => {
     const lines: string[] = []
     appendYaml(

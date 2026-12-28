@@ -66,26 +66,46 @@ function tableLine(cells: string[]): string {
   return `| ${cells.map(escapeCell).join(' | ')} |`
 }
 
+/** Emphasis around whole words. A lone mark, or one inside a word as in `plan_a_b` or `3*4`, is text. */
+const EMPHASIS = /(^|[^\p{L}\p{N}_*])(\*\*|__|\*|_)(?=\S)(.*?\S)\2(?![\p{L}\p{N}_*])/gu
+
+function withoutEmphasis(text: string): string {
+  const next = text.replace(EMPHASIS, '$1$3')
+  return next === text ? text : withoutEmphasis(next)
+}
+
 /** The text of a cell without the Markdown a reader doesn't need in a list: links, emphasis, line breaks. */
 export function plainCell(text: string): string {
-  return text
+  const plain = text
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/(\*\*|__|\*|_|`)/g, '')
+    .replace(/`([^`]*)`/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
+  return withoutEmphasis(plain)
 }
 
 const normalizeHeader = (text: string): string => plainCell(text).toLowerCase()
 
-/** For each wanted column, the index of the first header that starts with one of its names. */
+/**
+ * For each wanted column, the index of the first header that is one of its names, or
+ * failing that has one as its first word, or failing that starts with one. A name of a
+ * single letter is too short for the last.
+ */
 function columnIndexes<K extends string>(header: string[], names: Record<K, string[]>): Record<K, number> {
   const normalized = header.map(normalizeHeader)
   const result = {} as Record<K, number>
   for (const key of Object.keys(names) as K[]) {
-    result[key] = normalized.findIndex((cell) => names[key].some((name) => cell === name || cell.startsWith(name)))
+    const find = (matches: (cell: string, name: string) => boolean): number =>
+      normalized.findIndex((cell) => names[key].some((name) => matches(cell, name)))
+    const steps = [
+      find((cell, name) => cell === name),
+      find((cell, name) => cell.startsWith(name) && !/^[\p{L}\p{N}]/u.test(cell.slice(name.length))),
+      find((cell, name) => name.length > 1 && cell.startsWith(name))
+    ]
+    result[key] = steps.find((index) => index >= 0) ?? -1
   }
   return result
 }
@@ -418,7 +438,7 @@ export function summarizeTimesheet(entries: readonly TimesheetEntry[]): Timeshee
 // ---------------------------------------------------------------------------------------
 // Meetings
 
-const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(\r?\n|$)/
+const FRONTMATTER = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/
 
 /** A note's Markdown without its properties, trimmed. */
 export function noteBody(markdown: string): string {
@@ -428,7 +448,7 @@ export function noteBody(markdown: string): string {
 /** The note with `body` in place of its Markdown, its properties kept. */
 export function withNoteBody(markdown: string, body: string): string {
   const head = FRONTMATTER.exec(markdown)?.[0] ?? ''
-  return `${head}${body}`
+  return head && !head.endsWith('\n') ? `${head}\n${body}` : `${head}${body}`
 }
 
 const MEETING_DATE = /^(\d{4}-\d{2}-\d{2})\b\s*/

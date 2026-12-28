@@ -574,6 +574,7 @@ export class VaultIndex {
       this.projects.set(to, project)
       this.projectPathById.set(project.id, to)
       this.treeDirty = true
+      this.repointParents((path) => (path === from ? to : path))
       this.reownTasks(from, to)
       return true
     }
@@ -603,6 +604,7 @@ export class VaultIndex {
       this.projectPathById.set(ref.id, ref.path)
       this.treeDirty = true
     }
+    this.repointParents((path) => (path.startsWith(from) ? to + path.slice(from.length) : path))
     for (const ref of tasks) {
       this.forget(ref.path)
       ref.path = to + ref.path.slice(from.length)
@@ -613,6 +615,13 @@ export class VaultIndex {
       this.own(ref)
     }
     return true
+  }
+
+  /** Sub-projects are not read again when their parent moves, so their link is moved along here. */
+  private repointParents(moved: (path: string) => string): void {
+    for (const ref of this.projects.values()) {
+      if (ref.parentPath) ref.parentPath = moved(normalizePath(ref.parentPath))
+    }
   }
 
   /**

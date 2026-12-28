@@ -267,6 +267,11 @@ export class TaskEditor {
     return true
   }
 
+  /** Where the task's note lies now: saving moves it when the title changed. */
+  private savedPath(before: string): string {
+    return findTaskById(this.project, this.task.id)?.filePath ?? before
+  }
+
   private leave(): void {
     this.saved = false
     this.cancelled = false
@@ -288,7 +293,7 @@ export class TaskEditor {
                 await this.persistTask()
                 this.saved = true
                 this.host.close()
-                await this.plugin.router.openTask({ filePath })
+                await this.plugin.router.openTask({ filePath: this.savedPath(filePath) })
               })
             )
         )
@@ -297,12 +302,17 @@ export class TaskEditor {
         item
           .setTitle(t('taskEditor.openAsNote'))
           .setIcon('file-text')
-          .onClick(() => {
-            this.saved = false
-            this.cancelled = false
-            this.host.close()
-            void this.plugin.openAsMarkdown(filePath)
-          })
+          .onClick(
+            safeAsync(async () => {
+              this.leave()
+              try {
+                // Closing may be saving still, and a new title gives the note a new name.
+                await this.persistPromise
+              } finally {
+                await this.plugin.openAsMarkdown(this.savedPath(filePath))
+              }
+            })
+          )
       )
       menu.addSeparator()
     }

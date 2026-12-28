@@ -98,8 +98,11 @@ export function readProjectDataWorkbook(
 ): Record<string, ProjectDataValue> {
   const book = read(data, { type: 'array', cellDates: true })
   const sheet = book.Sheets[labels.sheet] ?? book.Sheets[book.SheetNames[0]]
-  if (!sheet) return {}
-  const rows = utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: null })
+  if (!sheet?.['!ref']) return {}
+  // From column A on, also when it is empty: otherwise every column counts one too few.
+  const range = utils.decode_range(sheet['!ref'])
+  range.s.c = 0
+  const rows = utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: null, range })
   const header = (rows[0] ?? []).map((cell) => cellText(cell).toLowerCase())
   const keyHeading = header.findIndex((cell) => [labels.key.toLowerCase(), ...KEY_HEADINGS].includes(cell))
   const valueHeading = header.findIndex((cell) => [labels.value.toLowerCase(), ...VALUE_HEADINGS].includes(cell))

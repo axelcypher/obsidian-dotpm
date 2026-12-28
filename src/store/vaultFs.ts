@@ -42,11 +42,23 @@ export function projectFolderOf(app: App, projectPath: string): string | null {
   return app.vault.getAbstractFileByPath(`${dir}/${TASK_FOLDER_NAME}`) instanceof TFolder ? dir : null
 }
 
-/** Where a project's task notes live, in either layout. */
+/**
+ * Where a project's task notes live, in either layout. A legacy project that happens to be
+ * named after its folder keeps its `<name>_tasks` as long as there is no `_tasks/`.
+ */
 export function projectTaskFolder(app: App, projectPath: string): string {
+  const beside = normalizePath(projectPath.replace(/\.md$/, '_tasks'))
   const own = projectFolderOf(app, projectPath)
-  if (own) return normalizePath(`${own}/${TASK_FOLDER_NAME}`)
-  return normalizePath(projectPath.replace(/\.md$/, '_tasks'))
+  if (!own) return beside
+  const inside = normalizePath(`${own}/${TASK_FOLDER_NAME}`)
+  const isFolder = (path: string): boolean => app.vault.getAbstractFileByPath(path) instanceof TFolder
+  return !isFolder(inside) && isFolder(beside) ? beside : inside
+}
+
+/** The folder of a project's archived tasks, which a task noted in `Archive.md` must not take for its own. */
+export function isTaskArchive(path: string): boolean {
+  const [parent, name] = normalizePath(path).split('/').slice(-2)
+  return name === 'Archive' && parent.endsWith('_tasks')
 }
 
 /**
@@ -60,7 +72,7 @@ export async function moveTaskAttachmentFolder(
 ): Promise<{ from: string; to: string } | null> {
   const from = normalizePath(oldTaskFilePath.replace(/\.md$/, ''))
   const to = normalizePath(newTaskFilePath.replace(/\.md$/, ''))
-  if (from === to) return null
+  if (from === to || isTaskArchive(from)) return null
   const folder = app.vault.getAbstractFileByPath(from)
   if (!(folder instanceof TFolder)) return null
   if (app.vault.getAbstractFileByPath(to)) return null
@@ -83,6 +95,14 @@ export async function keepProjectStorageWithNote(
   const stayed = folderOf(newProjectPath) === oldDir
   if (oldDir && stayed) {
     if (nameOf(oldDir) === nameOf(oldProjectPath)) {
+      // Tasks still in a folder named after the old note would not be found under the new name.
+      const tasks = app.vault.getAbstractFileByPath(projectTaskFolder(app, oldProjectPath))
+      const storage = normalizePath(`${oldDir}/${TASK_FOLDER_NAME}`)
+      if (tasks instanceof TFolder && tasks.path !== storage) {
+        markSelfWrite(tasks.path)
+        markSelfWrite(storage)
+        await app.vault.rename(tasks, storage)
+      }
       const target = normalizePath(`${folderOf(oldDir)}/${nameOf(newProjectPath)}`)
       const folder = app.vault.getAbstractFileByPath(oldDir)
       if (!(folder instanceof TFolder) || app.vault.getAbstractFileByPath(target)) return newProjectPath

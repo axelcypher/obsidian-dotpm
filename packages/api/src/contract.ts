@@ -203,7 +203,7 @@ export interface Change {
 export interface ChangePage {
   cursor: number
   changes: Change[]
-  /** The cursor asked for is older than what is kept; refetch instead of applying. */
+  /** The cursor asked for is older than what is kept, or from before a restart; refetch instead of applying. */
   reset: boolean
 }
 

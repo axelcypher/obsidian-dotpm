@@ -26,8 +26,8 @@ export function renderTimeTrackingPanel(container: HTMLElement, task: Task): voi
   const logList = timeSection.createDiv('pm-time-log-list')
   const renderLogs = () => {
     logList.empty()
-    if (!task.timeLogs) task.timeLogs = []
-    const logs = task.timeLogs
+    // Only looking must not change the task, so the list is made with its first entry.
+    const logs = task.timeLogs ?? []
     for (let i = 0; i < logs.length; i++) {
       const log = logs[i]
       const row = logList.createDiv('pm-time-log-row')

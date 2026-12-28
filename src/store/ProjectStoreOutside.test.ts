@@ -227,7 +227,7 @@ describe('changes made outside the plugin', () => {
     })
   })
 
-  it.fails('BUG DP-31: a project taken out of the archive on another device is archived again here', async () => {
+  it('leaves a project out of the archive that was taken out on another device', async () => {
     await store.updateProject(project, { archived: true })
     await vi.advanceTimersByTimeAsync(60_000)
     await edit(PLAN, (content) => content.replace('archived: true\n', ''))

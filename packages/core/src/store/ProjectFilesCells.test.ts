@@ -49,13 +49,38 @@ describe('table cells', () => {
     expect(parseTimesheet(note)).toEqual([{ ...entry, activity: 'one two | three |' }])
   })
 
-  it.fails('BUG DP-14: an underscore or asterisk inside a word is dropped when a row is read', () => {
+  it('keeps an underscore or asterisk inside a word', () => {
     const alice = person('Alice', { email: 'alice_muster@example.test', company: 'Plan_A3', role: '3*4' })
 
     expect(parseParticipants(appendParticipant(participantsTemplate(), alice))).toEqual([alice])
   })
 
-  it.fails('BUG DP-26: a column such as Honorar before the hours is taken for the hours', () => {
+  it.each([
+    ['**Alice** and _Bob_', 'Alice and Bob'],
+    ['***Alice***', 'Alice'],
+    ['**_Alice_**', 'Alice'],
+    ['_plan_a_', 'plan_a'],
+    ['a__b__c', 'a__b__c'],
+    ['2 * 3 * 4', '2 * 3 * 4'],
+    ['3*4*5', '3*4*5'],
+    ['`note`', 'note'],
+    ['[**Alice**](https://example.test)', 'Alice']
+  ])('reads %j as %j', (cell, text) => {
+    const note = `| Name |\n| --- |\n| ${cell} |\n`
+
+    expect(parseParticipants(note).map((entry) => entry.name)).toEqual([text])
+  })
+
+  it.each([
+    ['Stundensatz | Stunden', '80 | 2'],
+    ['Stundensatz | **Stunden** (netto)', '80 | 2'],
+    ['Honorar | h', '80 | 2'],
+    ['Stundenzahl | Honorar', '2 | 80']
+  ])('finds the hours under %j', (header, cells) => {
+    expect(parseTimesheet(`| ${header} |\n| --- | --- |\n| ${cells} |\n`).map((entry) => entry.hours)).toEqual([2])
+  })
+
+  it('does not take a column such as Honorar before the hours for the hours', () => {
     const note = '| Datum | Honorar | Stunden | Person |\n| --- | --- | --- | --- |\n| 2026-12-01 | 80 | 2 | Alice |\n'
 
     expect(parseTimesheet(note).map((entry) => entry.hours)).toEqual([2])
@@ -65,18 +90,19 @@ describe('table cells', () => {
 })
 
 describe('minutes written into a meeting note', () => {
-  it.each(['---\nplace: Office\n---\n', '---\r\nplace: Office\r\n---\r\n\r\nOld minutes\r\n'])(
-    'keep the properties of %j',
-    (note) => {
-      expect(parseFrontmatter(withNoteBody(note, 'New minutes'))).toMatchObject({
-        kind: 'frontmatter',
-        frontmatter: { place: 'Office' },
-        body: 'New minutes'
-      })
-    }
-  )
+  it.each([
+    '---\nplace: Office\n---\n',
+    '--- \nplace: Office\n---  \nOld',
+    '---\r\nplace: Office\r\n---\r\n\r\nOld minutes\r\n'
+  ])('keep the properties of %j', (note) => {
+    expect(parseFrontmatter(withNoteBody(note, 'New minutes'))).toMatchObject({
+      kind: 'frontmatter',
+      frontmatter: { place: 'Office' },
+      body: 'New minutes'
+    })
+  })
 
-  it.fails('BUG DP-27: break the properties of a note that ends right after them', () => {
+  it('keep the properties of a note that ends right after them', () => {
     expect(parseFrontmatter(withNoteBody('---\nplace: Office\n---', 'New minutes'))).toMatchObject({
       kind: 'frontmatter',
       frontmatter: { place: 'Office' },

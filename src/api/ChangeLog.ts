@@ -21,7 +21,8 @@ function fingerprints(tasks: Task[], parentId: string | null, out: Map<string, s
  * projects that have been loaded in this session.
  */
 export class ChangeLog {
-  private seq = 0
+  /** Starts at the time, so a cursor from before a restart is always older than what is kept. */
+  private seq = Date.now()
   private entries: Change[] = []
   private snapshots = new Map<string, Snapshot>()
 
@@ -77,7 +78,7 @@ export class ChangeLog {
   since(cursor: number | null): ChangePage {
     if (cursor === null) return { cursor: this.seq, changes: [], reset: false }
     const oldest = this.entries[0]?.seq ?? this.seq + 1
-    if (cursor < oldest - 1) return { cursor: this.seq, changes: [], reset: true }
+    if (cursor < oldest - 1 || cursor > this.seq) return { cursor: this.seq, changes: [], reset: true }
     return { cursor: this.seq, changes: this.entries.filter((change) => change.seq > cursor), reset: false }
   }
 

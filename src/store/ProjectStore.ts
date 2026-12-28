@@ -58,6 +58,7 @@ import {
   findIgnoringCase,
   folderOf,
   freeChildPath,
+  isTaskArchive,
   keepProjectStorageWithNote,
   moveTaskAttachmentFolder,
   projectFolderOf,
@@ -639,7 +640,8 @@ export class ProjectStore implements TaskSource {
   /** Copy a freshly read project onto the live instance every holder already has. */
   private adopt(live: Project, fresh: Project): void {
     const { taskIndex, filePath, ...fields } = fresh
-    Object.assign(live, fields)
+    // A project taken out of the archive elsewhere has no such field any more.
+    Object.assign(live, { archived: undefined }, fields)
     rebuildTaskIndex(live)
     this.synced.set(live, this.synced.get(fresh) ?? {})
     if (this.hydratedBodies.has(fresh)) this.hydratedBodies.add(live)
@@ -1906,7 +1908,7 @@ export class ProjectStore implements TaskSource {
         await this.app.fileManager.trashFile(file)
       }
       const taskDir = this.app.vault.getAbstractFileByPath(this.taskFolder(task.filePath))
-      if (taskDir instanceof TFolder) {
+      if (taskDir instanceof TFolder && !isTaskArchive(taskDir.path)) {
         await this.deleteFolderRecursive(taskDir)
       }
     }

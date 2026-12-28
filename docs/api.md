@@ -129,7 +129,7 @@ Errors come back as `{ "error": { "code", "message" } }`:
 
 `GET /v1/changes` without `since` returns the current cursor and nothing else. Polling with that cursor returns everything that changed after it, oldest first, plus a new `cursor` for the next poll. Each entry is `{ seq, at, kind, op: "upsert" | "delete", id, projectId }`. `kind` is `project` or `task` with the id of one, or `data`, `participants`, `meeting` or `timesheet` for a project file, with the note's path as `id`.
 
-The server keeps about the last thousand changes. A response with `reset: true` means the cursor is older than that. List what you need again instead of applying changes.
+The server keeps about the last thousand changes. A response with `reset: true` means the cursor is older than that, or from before Obsidian was restarted. List what you need again instead of applying changes.
 
 The feed covers projects loaded during this Obsidian session: any project a client has read through the API and any project open in a view. A project nobody has opened yet is not tracked until it is.
 

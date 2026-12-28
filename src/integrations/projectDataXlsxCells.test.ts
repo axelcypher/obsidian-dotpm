@@ -59,18 +59,21 @@ describe('cells typed into the project data sheet', () => {
     })
   })
 
-  it.fails('BUG DP-19: a date typed in Excel loses a day east of Greenwich', () => {
-    vi.stubEnv('TZ', 'Europe/Berlin')
-    const days = ['1999-12-31', '2026-01-15', '2026-03-29', '2026-10-25', '2028-02-29']
-    const cells = Object.fromEntries(
-      days.flatMap((iso, n) => [
-        [`C${n + 2}`, key(iso)],
-        [`D${n + 2}`, day(iso)]
-      ])
-    )
+  it.each(['Europe/Berlin', 'UTC', 'America/New_York', 'Pacific/Auckland'])(
+    'keeps the day of a date typed in Excel in %s',
+    (zone) => {
+      vi.stubEnv('TZ', zone)
+      const days = ['1999-12-31', '2026-01-15', '2026-03-29', '2026-10-25', '2028-02-29']
+      const cells = Object.fromEntries(
+        days.flatMap((iso, n) => [
+          [`C${n + 2}`, key(iso)],
+          [`D${n + 2}`, day(iso)]
+        ])
+      )
 
-    expect(Object.values(readCells({ ...GROUP, ...cells }))).toEqual(days)
-  })
+      expect(Object.values(readCells({ ...GROUP, ...cells }))).toEqual(days)
+    }
+  )
 
   it.fails('BUG DP-20: a sheet without group headings is read one column too far to the right', () => {
     const values = readCells({ B1: key('Client'), C1: key('client'), D1: { t: 's', v: 'alice' } })

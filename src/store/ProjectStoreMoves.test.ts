@@ -145,7 +145,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(roof.archived ?? false).toBe(false)
     })
 
-    it.fails('BUG DP-5: a task cannot be archived beside an archived one of the same title', async () => {
+    it('archives a task beside an archived one of the same title', async () => {
       await add(project, { id: 'first', title: 'Weekly report' })
       await store.archiveTask(project, 'first')
       await add(project, { id: 'second', title: 'Weekly report' })
@@ -155,7 +155,27 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect((await afterRestart()).project.tasks.map((task) => task.archived)).toEqual([true, true])
     })
 
-    it.fails('BUG DP-4: a task waiting on a renamed one no longer finds it after a restart', async () => {
+    it('keeps the links to a task that gets a number in the archive', async () => {
+      await add(project, { id: 'first', title: 'Report', description: 'Text of the first' })
+      await store.archiveTask(project, 'first')
+      await add(project, { id: 'second', title: 'Report', description: 'Text of the second' })
+      await add(project, { id: 'part', title: 'Part' }, 'second')
+      await add(project, { id: 'waiting', title: 'Waiting', dependencies: ['second'] })
+
+      await store.archiveTask(project, 'second')
+
+      expect(contentAt(`${TASKS}/Archive/report.md`)).toContain('Text of the first')
+      expect(contentAt(`${TASKS}/Archive/report 1.md`)).toContain('Text of the second')
+      const { project: loaded } = await afterRestart()
+      expect(loaded.tasks.find((task) => task.id === 'waiting')?.dependencies).toEqual(['second'])
+      expect(findParentId(loaded, 'part')).toBe('second')
+
+      await store.unarchiveTask(project, 'first')
+      await store.unarchiveTask(project, 'second')
+      expect(taskNotes('Projects/Plan')).toEqual(['part.md', 'report 1.md', 'report.md', 'waiting.md'])
+    })
+
+    it('keeps a task waiting on a renamed one waiting on it', async () => {
       await add(project, { id: 'one', title: 'One' })
       await add(project, { id: 'waiting', title: 'Waiting', dependencies: ['one'] })
 
@@ -165,7 +185,26 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(loaded.tasks.find((task) => task.id === 'waiting')?.dependencies).toEqual(['one'])
     })
 
-    it.fails('BUG DP-4: a renamed subtask loses its place among its siblings after a restart', async () => {
+    it('keeps a task of another project waiting on a renamed one waiting on it', async () => {
+      await add(project, { id: 'one', title: 'One' })
+      const other = await store.createProject('Garden', 'Projects')
+      await add(other, { id: 'waiting', title: 'Waiting', dependencies: ['one'], description: 'Text' })
+      index.build()
+      const link = 'Projects/Garden/_tasks/waiting.md'
+      await vault.modify(
+        noteAt(link),
+        contentAt(link).replace(/dependencies: .*/, 'dependencies: ["[[one|One]]", "x"]')
+      )
+      index.build()
+
+      await store.updateTask(project, 'one', { title: 'Uno' })
+
+      const { project: loaded } = await afterRestart(other.filePath)
+      expect(loaded.tasks[0].dependencies).toEqual(['one', 'x'])
+      expect(contentAt(link)).toContain('Text')
+    })
+
+    it('keeps the place of a renamed subtask among its siblings', async () => {
       await add(project, { id: 'top', title: 'Top' })
       await add(project, { id: 'one', title: 'One' }, 'top')
       await add(project, { id: 'two', title: 'Two' }, 'top')
@@ -176,7 +215,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(loaded.tasks[0].subtasks.map((task) => task.id)).toEqual(['one', 'two'])
     })
 
-    it.fails('BUG DP-6: a sub-project drops out of its parent when the parent is renamed', async () => {
+    it('keeps a sub-project under its parent when the parent is renamed', async () => {
       const child = await store.createProject('Garden', 'Projects/Plan', { parentPath: PLAN })
 
       await store.updateProject(project, { title: 'House' })
@@ -370,7 +409,7 @@ describe('notes that move, go or come in from elsewhere', () => {
     })
   })
 
-  it.fails('BUG DP-8: a copy of a task that was not opened yet has no description', async () => {
+  it('copies the description of a task that was not opened yet', async () => {
     await add(project, { id: 'roof', title: 'Roof', description: 'Order the tiles' })
     const { store: next, project: loaded } = await afterRestart()
 

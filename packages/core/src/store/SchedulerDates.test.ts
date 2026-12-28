@@ -22,7 +22,7 @@ describe('computeSchedule on days that are easy to get wrong', () => {
     expect(patches).toEqual([{ taskId: 'second', start, due: end }])
   })
 
-  it.fails('BUG DP-17: a date typed as 24.12.2026 stops the scheduling of the whole project', () => {
+  it('schedules the rest of a project around a date typed as 24.12.2026', () => {
     const { patches } = computeSchedule(
       [
         task('typed', '', '24.12.2026'),
@@ -34,6 +34,6 @@ describe('computeSchedule on days that are easy to get wrong', () => {
       DEFAULT_STATUSES
     )
 
-    expect(patches).toContainEqual({ taskId: 'second', start: '2026-12-11', due: '2026-12-12' })
+    expect(patches).toEqual([{ taskId: 'second', start: '2026-12-11', due: '2026-12-12' }])
   })
 })

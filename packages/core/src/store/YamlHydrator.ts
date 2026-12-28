@@ -51,6 +51,12 @@ export function stringList(raw: unknown): string[] {
   return values
 }
 
+/** A title typed as a bare number is one all the same. */
+function titleText(raw: unknown, fallback: string): string {
+  if (typeof raw === 'string') return raw
+  return typeof raw === 'number' || typeof raw === 'boolean' ? String(raw) : fallback
+}
+
 /** Entries without a usable id are dropped; a bad type falls back to free text. */
 export function customFieldList(raw: unknown): CustomFieldDef[] {
   if (!Array.isArray(raw)) return []
@@ -223,7 +229,7 @@ export function hydrateSavedViews(raw: unknown[]): SavedView[] {
 export function mapRawToTask(r: Record<string, unknown>, overrides?: Partial<Task>): Task {
   return makeTask({
     id: r.id as string,
-    title: (r.title as string) ?? t('common.untitled'),
+    title: titleText(r.title, t('common.untitled')),
     description: (r.description as string) ?? '',
     type: (r.type as string) === 'milestone' ? 'milestone' : (r.type as string) === 'subtask' ? 'subtask' : 'task',
     status: (r.status as Task['status']) ?? 'todo',
@@ -295,7 +301,7 @@ export function hydrateProjectFromFrontmatter(
 ): Project {
   return {
     id: (frontmatter.id as string) ?? basename,
-    title: (frontmatter.title as string) ?? basename,
+    title: titleText(frontmatter.title, basename),
     description: projectDescription(frontmatter, body),
     color: readColor(frontmatter.color) ?? DEFAULT_PROJECT_COLOR,
     icon: (frontmatter.icon as string) ?? '\u{1F4CB}',

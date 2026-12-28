@@ -67,11 +67,22 @@ describe('a task note edited by hand while a client works with the task', () => 
     expect(vault.contentAt(NOTE)).toContain('2027-04-15')
   })
 
-  it.fails('BUG DP-28: a client polling for changes is not told', async () => {
+  it('tells a client polling for changes', async () => {
     expect((await api.changes(cursor)).changes.map((change) => change.id)).toContain('alpha')
   })
 
-  it.fails('BUG DP-28: a write based on the version before the edit is not refused and takes it back', async () => {
+  it('keeps the version it gave the edit when another note changes', async () => {
+    const edited = await api.getTask('alpha')
+    expect(edited.updatedAt).not.toBe(read.updatedAt)
+
+    await vault.create('Projects/Plan/_tasks/beta.md', '---\npm-task: true\nid: beta\ntitle: Beta\n---\n')
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect((await api.getTask('beta')).title).toBe('Beta')
+    expect((await api.getTask('alpha')).updatedAt).toBe(edited.updatedAt)
+  })
+
+  it('refuses a write based on the version before the edit', async () => {
     await expect(api.updateTask('alpha', { due: '2027-03-08' }, read.updatedAt)).rejects.toMatchObject({
       code: 'conflict'
     })

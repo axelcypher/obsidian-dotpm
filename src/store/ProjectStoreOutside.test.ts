@@ -129,7 +129,7 @@ describe('changes made outside the plugin', () => {
     expect(changed.length).toBe(saves)
   })
 
-  it.fails('BUG DP-29: an edit Obsidian has not parsed yet when the project is read again is overwritten', async () => {
+  it('keeps an edit Obsidian had not parsed yet when the project was read again', async () => {
     const cache = app.metadataCache
     const parse = cache.getFileCache.bind(cache)
     const note = fileAt(`${TASKS}/alpha.md`)
@@ -146,7 +146,7 @@ describe('changes made outside the plugin', () => {
     expect(contentAt(note.path)).toContain('priority: "high"')
   })
 
-  it.fails('BUG DP-30: what is changed or added while the project is read again vanishes without an error', async () => {
+  it('writes what is changed or added while the project is read again', async () => {
     const read = app.vault.cachedRead.bind(app.vault)
     const parse = app.metadataCache.getFileCache.bind(app.metadataCache)
     vi.spyOn(app.metadataCache, 'getFileCache').mockImplementation((file) =>
@@ -168,6 +168,63 @@ describe('changes made outside the plugin', () => {
 
     expect(paths()).toContain(`${TASKS}/delta.md`)
     expect(contentAt(`${TASKS}/alpha.md`)).toContain('2027-03-01')
+  })
+
+  describe('while the project is read again', () => {
+    /** Starts reading after an edit from elsewhere, slowly enough for a change made here to come in. */
+    async function readingAfter(change: () => Promise<unknown>): Promise<void> {
+      const read = app.vault.cachedRead.bind(app.vault)
+      vi.spyOn(app.metadataCache, 'getFileCache').mockReturnValue(null)
+      vi.spyOn(app.vault, 'cachedRead').mockImplementation(async (file) => {
+        const content = await read(file)
+        await new Promise((resolve) => window.setTimeout(resolve, 50))
+        return content
+      })
+      await change()
+      await vi.advanceTimersByTimeAsync(320)
+    }
+
+    it('keeps both when a task is changed here and in its note', async () => {
+      await readingAfter(async () => {
+        await typeInto(`${TASKS}/alpha.md`, 'Typed by hand')
+        await edit(`${TASKS}/alpha.md`, (content) => content.replace('priority: "medium"', 'priority: "high"'))
+      })
+
+      const saving = store.updateTask(project, 'alpha', { due: '2027-03-01', title: 'omega' })
+      await vi.advanceTimersByTimeAsync(60_000)
+      await saving
+
+      const note = contentAt(`${TASKS}/omega.md`)
+      expect(note).toContain('priority: "high"')
+      expect(note).toContain('2027-03-01')
+      expect(note).toContain('Typed by hand')
+    })
+
+    it('does not bring back a task deleted or archived meanwhile', async () => {
+      await readingAfter(() => typeInto(`${TASKS}/alpha.md`, 'Typed by hand'))
+
+      const changes = Promise.all([store.deleteTask(project, 'beta'), store.archiveTask(project, 'alpha')])
+      await vi.advanceTimersByTimeAsync(60_000)
+      await changes
+      await store.updateTask(project, 'alpha', { status: 'done' })
+
+      expect(project.tasks.map((task) => task.id)).toEqual(['alpha'])
+      expect(paths()).toEqual([PLAN, `${TASKS}/Archive/alpha.md`])
+      expect(contentAt(`${TASKS}/Archive/alpha.md`)).toContain('Typed by hand')
+    })
+
+    it('keeps a change that could not be written, and the edit in another note', async () => {
+      vi.spyOn(app.fileManager, 'processFrontMatter').mockRejectedValueOnce(new Error('disk full'))
+      await expect(store.updateTask(project, 'alpha', { due: '2027-03-01' })).rejects.toThrow('disk full')
+      await edit(`${TASKS}/beta.md`, (content) => content.replace('priority: "medium"', 'priority: "high"'))
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      await store.updateTask(project, 'beta', { status: 'done' })
+
+      expect(contentAt(`${TASKS}/alpha.md`)).toContain('2027-03-01')
+      expect(contentAt(`${TASKS}/beta.md`)).toContain('priority: "high"')
+      expect(contentAt(`${TASKS}/beta.md`)).toContain('status: "done"')
+    })
   })
 
   it.fails('BUG DP-31: a project taken out of the archive on another device is archived again here', async () => {
@@ -251,7 +308,7 @@ describe('changes made outside the plugin', () => {
     )
   })
 
-  it.fails('BUG DP-7: a loaded project does not follow its renamed folder and is written again at the old place', async () => {
+  it('follows a loaded project whose folder is renamed', async () => {
     const folder = app.vault.getAbstractFileByPath('Projects/Plan')
     if (!folder) throw new Error('no project folder')
     await app.vault.rename(folder, 'Done/Plan')
@@ -263,7 +320,44 @@ describe('changes made outside the plugin', () => {
     expect(contentAt('Done/Plan/_tasks/alpha.md')).toContain('status: "done"')
   })
 
-  it.fails('BUG DP-10: a note renamed by hand blocks its project once a namesake holds the name of its title', async () => {
+  it('follows a renamed folder with what is being saved and what lies deeper in it', async () => {
+    const shed = await store.createProject('Shed', 'Projects/Plan', { parentPath: PLAN })
+    const folder = app.vault.getAbstractFileByPath('Projects/Plan')
+    if (!folder) throw new Error('no project folder')
+
+    const saving = store.updateTask(project, 'alpha', { status: 'done' })
+    await app.vault.rename(folder, 'Done/House')
+    await saving
+    await vi.advanceTimersByTimeAsync(1000)
+    await store.insertTask(shed, makeTask({ id: 'roof', title: 'roof' }))
+    await store.updateTask(project, 'beta', { status: 'done' })
+
+    expect(paths()).toEqual([
+      'Done/House/Plan.md',
+      'Done/House/Shed/Shed.md',
+      'Done/House/Shed/_tasks/roof.md',
+      'Done/House/_tasks/alpha.md',
+      'Done/House/_tasks/beta.md'
+    ])
+    expect(contentAt('Done/House/_tasks/alpha.md')).toContain('status: "done"')
+    expect(contentAt('Done/House/Shed/Shed.md')).toContain('parent: "[[Done/House/Plan]]"')
+  })
+
+  it('keeps the sub-projects at every depth when the project note is renamed by hand', async () => {
+    const shed = await store.createProject('Shed', 'Projects/Plan', { parentPath: PLAN })
+    await store.createProject('Shelf', 'Projects/Plan/Shed', { parentPath: shed.filePath })
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    await app.fileManager.renameFile(fileAt(PLAN), 'Projects/Plan/House.md')
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const next = new ProjectStore(app, () => SETTINGS)
+    const parentOf = async (path: string) => (await next.loadProjectByPath(path))?.parentPath
+    expect(await parentOf('Projects/House/Shed/Shed.md')).toBe('Projects/House/House.md')
+    expect(await parentOf('Projects/House/Shed/Shelf/Shelf.md')).toBe('Projects/House/Shed/Shed.md')
+  })
+
+  it('saves a project with a note renamed by hand although a namesake holds the name of its title', async () => {
     await store.insertTask(project, makeTask({ id: 'second', title: 'alpha' }))
     await vi.advanceTimersByTimeAsync(60_000)
     await app.fileManager.renameFile(fileAt(`${TASKS}/alpha 1.md`), `${TASKS}/Alpha west.md`)
@@ -307,11 +401,13 @@ describe('changes made outside the plugin', () => {
       (error: unknown) => (error instanceof TaskFileNameConflictError ? 'refused' : error)
     )
     expect(['written', 'refused']).toContain(outcome)
-    expect(contentAt(`${TASKS}/West.md`)).toContain('Text of the first')
-    expect(contentAt(`${TASKS}/East.md`)).toContain('Text of the second')
+    const holding = (text: string): string[] => paths().filter((path) => contentAt(path).includes(text))
+    const [first, second] = [holding('Text of the first'), holding('Text of the second')]
+    expect([first.length, second.length]).toEqual([1, 1])
+    expect(first).not.toEqual(second)
   })
 
-  it.fails('BUG DP-11: a project does not load when two of its tasks name each other as parent', async () => {
+  it('loads a project in which two tasks name each other as parent', async () => {
     await edit(`${TASKS}/alpha.md`, (content) => content.replace('parentId:', 'parentId: "[[beta|beta]]"'))
     await edit(`${TASKS}/beta.md`, (content) => content.replace('parentId:', 'parentId: "[[alpha|alpha]]"'))
 
@@ -320,7 +416,7 @@ describe('changes made outside the plugin', () => {
     expect([...(loaded?.taskIndex.keys() ?? [])].sort()).toEqual(['alpha', 'beta'])
   })
 
-  it.fails('BUG DP-18: a title typed as a bare number keeps the whole project from being saved', async () => {
+  it('takes a title typed as a bare number for text', async () => {
     await edit(`${TASKS}/alpha.md`, (content) => content.replace('title: "alpha"', 'title: 2026'))
     const { store: next, project: loaded } = await afterRestart()
 

@@ -1,4 +1,4 @@
-import { Temporal } from '../dates'
+import { parsePlainDate, Temporal } from '../dates'
 import type { StatusConfig, Task } from '../types'
 import { isTerminalStatus } from '../utils'
 import { flattenTasks } from './TaskTreeOps'
@@ -60,6 +60,9 @@ export function wouldCreateCycle(tasks: Task[], fromId: string, toId: string): b
   return reaches(dependentsFromTasks(tasks), fromId, toId)
 }
 
+const hasReadableDates = (task: Task): boolean =>
+  [task.start, task.due].every((date) => !date || parsePlainDate(date) !== null)
+
 /**
  * Date patches derived from the dependency graph. `changed` scopes the pass to the
  * downstream dependents of the task ids it names. Terminal-status tasks never move;
@@ -79,7 +82,8 @@ export function computeSchedule(
   externals: Task[] = []
 ): ScheduleResult {
   const externalIds = new Set(externals.map((t) => t.id))
-  const flat = [...flattenTasks(tasks).map((ft) => ft.task), ...externals]
+  // A date typed by hand can be anything; a task holding one is left out of the plan.
+  const flat = [...flattenTasks(tasks).map((ft) => ft.task), ...externals].filter(hasReadableDates)
   const taskById = new Map<string, Task>()
   const dependentsOf = new Map<string, string[]>()
   const predecessorsOf = new Map<string, string[]>()
@@ -158,7 +162,7 @@ export function computeSchedule(
   for (const t of flat) {
     startOf.set(t.id, t.start)
     dueOf.set(t.id, t.due)
-    if (!pullForward || !t.completed || !t.due || t.completed >= t.due) continue
+    if (!pullForward || !t.completed || !t.due || t.completed >= t.due || !parsePlainDate(t.completed)) continue
     // An external's completion date was stamped against its own project's palette, not
     // the one passed here, so its status can't be re-checked from this side.
     if (!externalIds.has(t.id) && !isTerminalStatus(t.status, statuses)) continue

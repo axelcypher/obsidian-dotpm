@@ -52,11 +52,12 @@ import {
 } from '@dotpm/core'
 import { archiveTask as doArchiveTask, unarchiveTask as doUnarchiveTask } from './ArchiveOps'
 import type { VaultIndex } from './VaultIndex'
-import { refLink, refListToIds, refToId } from './refs'
+import { isRefLink, refLink, refListToIds, refToId, refToPath } from './refs'
 import {
   ensureFolder,
   findIgnoringCase,
   folderOf,
+  freeChildPath,
   keepProjectStorageWithNote,
   moveTaskAttachmentFolder,
   projectFolderOf,
@@ -70,9 +71,31 @@ import type { ImportNoteOptions, TaskSource } from './TaskSource'
 /** 'fm' writes via processFrontMatter; 'full' rewrites the body too, via vault.process. */
 type DirtyKind = 'fm' | 'full'
 
+/** A link to a task from a note of another project, as it stood before the task's note was renamed. */
+interface ForeignLink {
+  file: TFile
+  old: unknown[]
+  task: Task
+  previousPath: string | undefined
+}
+
 function patchNeedsBodyRewrite(patch: Partial<Task>): boolean {
   // `subtasks` changes the parent's `## Subtasks` list, which lives in the body.
   return patch.description !== undefined || patch.archived !== undefined || patch.subtasks !== undefined
+}
+
+/** Every field as text, the way a note holds them, to tell later which ones changed. */
+type FieldState = Partial<Record<string, string>>
+
+/** Structure, place and version are compared on their own. */
+const UNCOMPARED_FIELDS = new Set(['id', 'tasks', 'subtasks', 'taskIndex', 'filePath', 'updatedAt'])
+
+function fieldState(source: Task | Project): FieldState {
+  const state: FieldState = {}
+  for (const [key, value] of Object.entries(source)) {
+    if (!UNCOMPARED_FIELDS.has(key)) state[key] = JSON.stringify(value)
+  }
+  return state
 }
 
 /** A basename of this exact length that prefixes the title's slug is kept as-is. */
@@ -148,6 +171,18 @@ export class ProjectStore implements TaskSource {
    * fills it, or a 'full' save reads it back inline.
    */
   private hydratedBodies = new WeakSet<Task | Project>()
+
+  /** Each task and project as its note last held it, to tell an unsaved change from a stale value. */
+  private synced = new WeakMap<Task | Project, FieldState>()
+
+  /** Saves and other changes under way or waiting, per project. */
+  private pending = new WeakMap<Project, number>()
+
+  /** Projects whose last reading met unsaved changes, to be read again once those are written. */
+  private rereads = new WeakSet<Project>()
+
+  /** Notes changed outside the plugin since their project was last read, by project path. */
+  private touched = new Map<string, Set<string>>()
 
   /**
    * The one live Project per path, held as the loading promise so concurrent loads
@@ -234,6 +269,20 @@ export class ProjectStore implements TaskSource {
     }
   }
 
+  /** Runs a change that a project being read again meanwhile must not undo. */
+  private async busy<T>(project: Project, work: () => Promise<T>): Promise<T> {
+    this.pending.set(project, (this.pending.get(project) ?? 0) + 1)
+    try {
+      return await work()
+    } finally {
+      this.pending.set(project, (this.pending.get(project) ?? 1) - 1)
+    }
+  }
+
+  private hasUnsaved(project: Project): boolean {
+    return (this.pending.get(project) ?? 0) > 0 || (this.dirtyTasks.get(project.filePath)?.size ?? 0) > 0
+  }
+
   private markAllDirty(project: Project, kind: DirtyKind): void {
     const ids: string[] = []
     for (const ft of flattenTasks(project.tasks)) ids.push(ft.task.id)
@@ -293,7 +342,13 @@ export class ProjectStore implements TaskSource {
     plugin.registerEvent(this.app.vault.on('create', onChange))
     plugin.registerEvent(
       this.app.vault.on('modify', (file) => {
-        if (file instanceof TFile && !this.isOwnWrite(file)) this.scheduleReload(file.path)
+        if (file instanceof TFile && !this.isOwnWrite(file)) this.scheduleReload(file.path, true)
+      })
+    )
+    // Obsidian can take longer to parse a changed note than the reload above waits.
+    plugin.registerEvent(
+      this.app.metadataCache.on('changed', (file) => {
+        if (!this.isOwnWrite(file)) this.scheduleReload(file.path, false)
       })
     )
     plugin.registerEvent(this.app.vault.on('delete', onChange))
@@ -305,6 +360,8 @@ export class ProjectStore implements TaskSource {
           window.setTimeout(() => {
             void this.followProjectRename(oldPath, file.path)
           }, 0)
+        } else {
+          void this.followFolderRename(oldPath, file.path)
         }
         this.syncPath(file.path)
         this.syncPath(oldPath)
@@ -321,10 +378,91 @@ export class ProjectStore implements TaskSource {
     if (!this.projectCache.has(oldPath) && !this.isProjectNote(newPath)) return
     try {
       const oldTaskFolder = projectTaskFolder(this.app, oldPath)
-      const notePath = await keepProjectStorageWithNote(this.app, oldPath, newPath, (p) => this.markSelfWrite(p))
-      await this.rekeyProject(oldPath, notePath, oldTaskFolder)
+      await this.moveStorageWithNote(oldPath, newPath, oldTaskFolder)
     } catch (e) {
       console.error(`[PM] Failed to move the task folder for "${newPath}":`, e)
+    }
+  }
+
+  /** Brings a renamed note's folder, the live projects in it and the links of its sub-projects up to date. */
+  private async moveStorageWithNote(oldPath: string, newPath: string, oldTaskFolder: string): Promise<void> {
+    // Read before the folder moves: the parent links in it stop resolving once it has.
+    const folder = folderOf(newPath)
+    const links = (await this.parentLinks()).filter(
+      ({ parent }) => parent === oldPath || parent === newPath || (folder !== '' && parent.startsWith(`${folder}/`))
+    )
+    const notePath = await keepProjectStorageWithNote(this.app, oldPath, newPath, (p) => this.markSelfWrite(p))
+    await this.rekeyProject(oldPath, notePath, oldTaskFolder)
+
+    const target = folderOf(notePath)
+    if (target !== folder) await this.followFolderRename(folder, target)
+    const moved = (path: string): string =>
+      target !== folder && path.startsWith(`${folder}/`) ? target + path.slice(folder.length) : path
+    for (const { child, parent } of links) {
+      const parentPath = parent === oldPath || parent === newPath ? notePath : moved(parent)
+      try {
+        await this.repointMovedParent(moved(child), parentPath)
+      } catch (e) {
+        console.error(`[PM] Failed to point "${child}" at its moved parent:`, e)
+      }
+    }
+  }
+
+  /** Every project with a parent, as far as the index or a live project knows. */
+  private async parentLinks(): Promise<{ child: string; parent: string }[]> {
+    const links = new Map<string, string>()
+    for (const ref of this.index?.projectRefs(true) ?? []) {
+      if (ref.parentPath) links.set(ref.path, ref.parentPath)
+    }
+    for (const [path, cached] of this.projectCache) {
+      const parent = (await cached)?.parentPath
+      if (parent) links.set(path, parent)
+    }
+    return [...links].map(([child, parent]) => ({ child, parent }))
+  }
+
+  /** Leaves the note alone when its link still leads to the parent, as a bare name does. */
+  private async repointMovedParent(childPath: string, parentPath: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(childPath)
+    if (!(file instanceof TFile)) return
+    const raw: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.parent
+    if (resolveVaultLink(this.app, raw, childPath) !== parentPath) {
+      await this.repointProjectParent(childPath, parentPath)
+      return
+    }
+    const live = await this.projectCache.get(childPath)
+    if (live) live.parentPath = parentPath
+  }
+
+  /** Obsidian reports a renamed folder alone, so the live projects inside it are moved along here. */
+  private async followFolderRename(from: string, to: string): Promise<void> {
+    const moved = (path: string): string => (path.startsWith(`${from}/`) ? to + path.slice(from.length) : path)
+    const isNote = (path: string): boolean => this.app.vault.getAbstractFileByPath(path) instanceof TFile
+    const relocate = (project: Project, path: string): void => {
+      project.filePath = path
+      for (const { task } of flattenTasks(project.tasks)) {
+        if (task.filePath && isNote(moved(task.filePath))) task.filePath = moved(task.filePath)
+      }
+    }
+
+    // A note that is not at its place in the new folder is being renamed itself, and the
+    // rename that moved the folder for it sees to its project.
+    const keys = [...this.projectCache.keys()].filter((key) => moved(key) !== key && isNote(moved(key)))
+    await Promise.all(
+      keys.map(async (key) => {
+        const path = moved(key)
+        const cached = this.rekeyCache(key, path)
+        const project = await cached
+        if (!project) return
+        relocate(project, path)
+        // A save or a read that was under way may still have put an old path back.
+        await this.queue(path, async () => relocate(project, path))
+        this.emitChange(path)
+      })
+    )
+    for (const cached of this.projectCache.values()) {
+      const project = await cached
+      if (project?.parentPath && isNote(moved(project.parentPath))) project.parentPath = moved(project.parentPath)
     }
   }
 
@@ -337,8 +475,16 @@ export class ProjectStore implements TaskSource {
   /** Moves the live project, its queue, its pending writes and its task paths onto the note's new path. */
   private async rekeyProject(oldPath: string, newPath: string, oldTaskFolder: string): Promise<void> {
     if (oldPath === newPath) return
+    const project = await this.rekeyCache(oldPath, newPath)
+    if (!project) return
+    project.filePath = newPath
+    this.followTaskFolder(project, oldTaskFolder)
+    this.emitChange(newPath)
+  }
+
+  private rekeyCache(oldPath: string, newPath: string): Promise<Project | null> | undefined {
     const cached = this.projectCache.get(oldPath)
-    if (!cached) return
+    if (!cached) return undefined
     this.projectCache.delete(oldPath)
     this.projectCache.set(newPath, cached)
     const dirty = this.dirtyTasks.get(oldPath)
@@ -351,11 +497,14 @@ export class ProjectStore implements TaskSource {
       this.saveQueues.delete(oldPath)
       this.saveQueues.set(newPath, queued)
     }
-    const project = await cached
-    if (!project) return
-    project.filePath = newPath
-    this.followTaskFolder(project, oldTaskFolder)
-    this.emitChange(newPath)
+    const timer = this.reloadTimers.get(oldPath)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      this.reloadTimers.delete(oldPath)
+      this.touched.delete(oldPath)
+      this.scheduleProjectReload(newPath)
+    }
+    return cached
   }
 
   private followTaskFolder(project: Project, oldTaskFolder: string): void {
@@ -371,25 +520,30 @@ export class ProjectStore implements TaskSource {
   }
 
   private syncPath(path: string): void {
-    if (!this.peekSelfWrite(path)) this.scheduleReload(path)
+    if (!this.peekSelfWrite(path)) this.scheduleReload(path, true)
   }
 
   /** An external write landed: reload the live project so every holder sees it. */
-  private scheduleReload(path: string): void {
+  private scheduleReload(path: string, touched: boolean): void {
     if (this.projectCache.size === 0) return
     for (const key of this.projectCache.keys()) {
       if (path === key || path.startsWith(projectTaskFolder(this.app, key) + '/')) {
-        const pending = this.reloadTimers.get(key)
-        if (pending !== undefined) window.clearTimeout(pending)
-        this.reloadTimers.set(
-          key,
-          window.setTimeout(() => {
-            this.reloadTimers.delete(key)
-            void this.reloadProject(key)
-          }, ProjectStore.RELOAD_DEBOUNCE_MS)
-        )
+        if (touched) this.touched.set(key, (this.touched.get(key) ?? new Set<string>()).add(path))
+        this.scheduleProjectReload(key)
       }
     }
+  }
+
+  private scheduleProjectReload(key: string): void {
+    const waiting = this.reloadTimers.get(key)
+    if (waiting !== undefined) window.clearTimeout(waiting)
+    this.reloadTimers.set(
+      key,
+      window.setTimeout(() => {
+        this.reloadTimers.delete(key)
+        void this.reloadProject(key)
+      }, ProjectStore.RELOAD_DEBOUNCE_MS)
+    )
   }
 
   private async reloadProject(path: string): Promise<void> {
@@ -399,21 +553,95 @@ export class ProjectStore implements TaskSource {
       const file = this.app.vault.getAbstractFileByPath(path)
       if (!(file instanceof TFile)) {
         this.projectCache.delete(path)
+        this.dirtyTasks.delete(path)
+        this.touched.delete(path)
         this.emitChange(path)
         return
       }
+      const touched = this.touched.get(path) ?? new Set<string>()
+      this.touched.delete(path)
       const fresh = await this.readProject(file)
       if (!fresh) return
-      this.adopt(live, fresh)
-      this.emitChange(path)
+      this.renewVersions(live, fresh, touched)
+      // Tasks still held in the project note itself have no notes to compare with.
+      const embedded = [...fresh.taskIndex.values()].some(({ task }) => !task.filePath)
+      if (this.hasUnsaved(live) && !embedded) {
+        this.mergeInto(live, fresh)
+        this.rereads.add(live)
+      } else {
+        this.adopt(live, fresh)
+      }
+      this.emitChange(live.filePath)
     })
+  }
+
+  /**
+   * An edit by hand leaves `updatedAt` as it was, so the version clients go by is set here.
+   * It is not written back; a later reading of the same note keeps it.
+   */
+  private renewVersions(live: Project, fresh: Project, touched: ReadonlySet<string>): void {
+    const now = new Date().toISOString()
+    const renew = (ours: Task | Project, theirs: Task | Project, edited: boolean): void => {
+      if (String(theirs.updatedAt) <= String(ours.updatedAt)) theirs.updatedAt = edited ? now : ours.updatedAt
+    }
+    renew(live, fresh, touched.has(live.filePath))
+    for (const [id, { task }] of fresh.taskIndex) {
+      const ours = live.taskIndex.get(id)?.task
+      if (!ours) continue
+      renew(ours, task, touched.has(task.filePath ?? '') || this.differs(ours, task))
+    }
+  }
+
+  /** Whether the note says something else than when it was last read or written, its text aside. */
+  private differs(ours: Task, theirs: Task): boolean {
+    const [before, after] = [this.synced.get(ours), this.synced.get(theirs)]
+    if (!before || !after) return false
+    // A note without a creation date gets the time of reading for one.
+    return Object.keys({ ...before, ...after }).some(
+      (key) => key !== 'description' && key !== 'createdAt' && before[key] !== after[key]
+    )
+  }
+
+  /**
+   * Takes over what changed on disk while changes made here still wait to be written. Those
+   * stay, tasks that came or went included; the reading after the save settles the rest.
+   */
+  private mergeInto(live: Project, fresh: Project): void {
+    this.mergeFields(live, fresh)
+    for (const [id, { task: theirs }] of fresh.taskIndex) {
+      const ours = live.taskIndex.get(id)?.task
+      if (!ours) continue
+      this.mergeFields(ours, theirs)
+      const holdsNote = ours.filePath && this.app.vault.getAbstractFileByPath(ours.filePath) instanceof TFile
+      if (!holdsNote) ours.filePath = theirs.filePath
+    }
+  }
+
+  private mergeFields<T extends Task | Project>(ours: T, theirs: T): void {
+    const before = this.synced.get(ours)
+    const now = fieldState(ours)
+    const patch: Record<string, unknown> = {}
+    if (before) {
+      for (const key of Object.keys({ ...ours, ...theirs }) as (keyof T & string)[]) {
+        if (!UNCOMPARED_FIELDS.has(key) && now[key] === before[key]) patch[key] = theirs[key]
+      }
+    }
+    if ('description' in patch) {
+      if (this.hydratedBodies.has(theirs)) this.hydratedBodies.add(ours)
+      else this.hydratedBodies.delete(ours)
+    }
+    const updatedAt = String(theirs.updatedAt) > String(ours.updatedAt) ? theirs.updatedAt : ours.updatedAt
+    Object.assign(ours, patch, { updatedAt })
+    const after = this.synced.get(theirs)
+    if (after) this.synced.set(ours, after)
   }
 
   /** Copy a freshly read project onto the live instance every holder already has. */
   private adopt(live: Project, fresh: Project): void {
-    const { taskIndex, ...fields } = fresh
+    const { taskIndex, filePath, ...fields } = fresh
     Object.assign(live, fields)
     rebuildTaskIndex(live)
+    this.synced.set(live, this.synced.get(fresh) ?? {})
     if (this.hydratedBodies.has(fresh)) this.hydratedBodies.add(live)
     else this.hydratedBodies.delete(live)
   }
@@ -496,15 +724,15 @@ export class ProjectStore implements TaskSource {
       if (hasEmbeddedTasks) {
         project.tasks = hydrateTasks((frontmatter.tasks as unknown[]) ?? [])
         rebuildTaskIndex(project)
-        // Old format: no per-task files on disk yet.
-        this.markAllDirty(project, 'full')
+        // Old format: no per-task files on disk yet. The next save writes one for each.
       } else {
         const taskFolder = projectTaskFolder(this.app, project.filePath)
         const taskIds = Array.isArray(frontmatter.taskIds) ? (frontmatter.taskIds as string[]) : []
         project.tasks = await this.loadTasksFromFolder(taskFolder, taskIds, project.filePath)
         rebuildTaskIndex(project)
-        this.clearDirty(project)
       }
+      this.synced.set(project, fieldState(project))
+      for (const { task } of project.taskIndex.values()) this.synced.set(task, fieldState(task))
 
       return project
     } catch (e) {
@@ -558,55 +786,54 @@ export class ProjectStore implements TaskSource {
       }
     }
 
-    for (const [taskId, sids] of subtaskIdsMap) {
-      const task = taskMap.get(taskId)
-      if (!task) continue
-      task.subtasks = []
-      // A list holding both a link to a task and its bare id resolves to one id twice.
+    // A task hangs in one place only: where its own note says, or failing that where a
+    // list names it. The two disagree after a move that was cut off half-way.
+    const topLevel = refListToIds(this.app, topLevelRefs, projectPath, idByPath)
+    const parentOf = new Map<string, string>()
+    for (const [pid, sids] of subtaskIdsMap) {
+      for (const sid of sids) if (taskMap.has(sid) && !parentOf.has(sid)) parentOf.set(sid, pid)
+    }
+    for (const id of topLevel) parentOf.delete(id)
+    for (const [id, pid] of parentIdMap) if (taskMap.has(pid)) parentOf.set(id, pid)
+
+    // Tasks that name each other as parent would never end; the first one goes to the top.
+    for (const id of new Set([...topLevel, ...taskMap.keys()])) {
       const seen = new Set<string>()
-      for (const sid of sids) {
-        if (seen.has(sid)) continue
-        const sub = taskMap.get(sid)
-        if (!sub) continue
-        task.subtasks.push(sub)
-        seen.add(sid)
+      let above = parentOf.get(id)
+      while (above !== undefined && above !== id && !seen.has(above)) {
+        seen.add(above)
+        above = parentOf.get(above)
       }
+      if (above !== id) continue
+      parentOf.delete(id)
+      console.warn(`[PM] Circular parent on task "${taskMap.get(id)?.title}" (${id}); listing it at the top level`)
     }
 
-    // Re-parent orphans from the parentId in their own file.
-    const childIds = new Set<string>()
-    for (const t of taskMap.values()) {
-      for (const s of t.subtasks) childIds.add(s.id)
+    const placed = new Set<string>()
+    for (const [pid, sids] of subtaskIdsMap) {
+      for (const sid of sids) {
+        const sub = taskMap.get(sid)
+        // A list holding both a link to a task and its bare id resolves to one id twice.
+        if (!sub || placed.has(sid) || parentOf.get(sid) !== pid) continue
+        taskMap.get(pid)?.subtasks.push(sub)
+        placed.add(sid)
+      }
     }
-    for (const [taskId, pid] of parentIdMap) {
-      if (childIds.has(taskId)) continue
+    for (const [id, pid] of parentOf) {
+      const task = taskMap.get(id)
       const parent = taskMap.get(pid)
-      if (!parent) continue
-      const task = taskMap.get(taskId)
-      if (!task) continue
+      if (placed.has(id) || !task || !parent) continue
       parent.subtasks.push(task)
-      childIds.add(taskId)
-      if (!subtaskIdsMap.has(pid)) subtaskIdsMap.set(pid, [])
-      const sids = subtaskIdsMap.get(pid)
-      if (sids && !sids.includes(taskId)) sids.push(taskId)
-      console.warn(
-        `[PM] Self-healed orphan: re-parented task "${task.title}" (${taskId}) under "${parent.title}" (${pid})`
-      )
+      placed.add(id)
+      console.warn(`[PM] Self-healed orphan: re-parented task "${task.title}" (${id}) under "${parent.title}" (${pid})`)
     }
 
     const result: Task[] = []
-    const pushed = new Set<string>()
-    for (const id of refListToIds(this.app, topLevelRefs, projectPath, idByPath)) {
-      if (pushed.has(id)) continue
+    for (const id of [...topLevel, ...taskMap.keys()]) {
       const task = taskMap.get(id)
-      if (task) {
-        result.push(task)
-        pushed.add(id)
-      }
-    }
-    for (const task of taskMap.values()) {
-      if (pushed.has(task.id)) continue
-      if (!childIds.has(task.id)) result.push(task)
+      if (!task || placed.has(id)) continue
+      result.push(task)
+      placed.add(id)
     }
 
     return result
@@ -657,7 +884,7 @@ export class ProjectStore implements TaskSource {
     // Leave the description alone and stay unhydrated, so the next read can retry.
     if (!note) return
     task.description = stripAutoGeneratedContent(note.body)
-    this.hydratedBodies.add(task)
+    this.rememberText(task)
   }
 
   async loadProjectBody(project: Project): Promise<void> {
@@ -671,7 +898,13 @@ export class ProjectStore implements TaskSource {
     // Leave the description alone and stay unhydrated, so the next read can retry.
     if (!note) return
     project.description = projectDescription(note.frontmatter, note.body)
-    this.hydratedBodies.add(project)
+    this.rememberText(project)
+  }
+
+  private rememberText(source: Task | Project): void {
+    this.hydratedBodies.add(source)
+    const state = this.synced.get(source)
+    if (state) this.synced.set(source, { ...state, description: JSON.stringify(source.description) })
   }
 
   /**
@@ -694,7 +927,7 @@ export class ProjectStore implements TaskSource {
   }
 
   async saveProject(project: Project): Promise<void> {
-    return this.queue(project.filePath, () => this.doSaveProject(project))
+    return this.busy(project, () => this.queue(project.filePath, () => this.doSaveProject(project)))
   }
 
   /** Patch-only, so the editor's stale draft can't overwrite fields it didn't change. */
@@ -702,8 +935,10 @@ export class ProjectStore implements TaskSource {
     const previousPath = project.filePath
     Object.assign(project, patch)
     if (patch.description !== undefined) this.hydratedBodies.add(project)
-    if (patch.title !== undefined) await this.renameProjectFile(project, previousPath)
-    await this.saveProject(project)
+    await this.busy(project, async () => {
+      if (patch.title !== undefined) await this.renameProjectFile(project, previousPath)
+      await this.saveProject(project)
+    })
   }
 
   /** A title edited in the settings view takes the note, and the folder it owns, with it. */
@@ -728,8 +963,7 @@ export class ProjectStore implements TaskSource {
     this.markSelfWrite(currentPath)
     this.markSelfWrite(target)
     await this.app.fileManager.renameFile(file, target)
-    const notePath = await keepProjectStorageWithNote(this.app, currentPath, target, (p) => this.markSelfWrite(p))
-    await this.rekeyProject(currentPath, notePath, oldTaskFolder)
+    await this.moveStorageWithNote(currentPath, target, oldTaskFolder)
   }
 
   private async doSaveProject(project: Project): Promise<void> {
@@ -739,6 +973,8 @@ export class ProjectStore implements TaskSource {
 
     try {
       project.updatedAt = new Date().toISOString()
+      const state = fieldState(project)
+      const textKnown = this.hydratedBodies.has(project)
 
       const own = projectFolderOf(this.app, project.filePath)
       if (own) await this.ensureFolder(own)
@@ -771,11 +1007,14 @@ export class ProjectStore implements TaskSource {
         await this.ownWrite(project.filePath, () => this.app.vault.create(project.filePath, content))
         this.hydratedBodies.add(project)
       }
+      this.synced.set(project, state)
+      if (!textKnown) this.rememberText(project)
       // A project saved before it was ever loaded (creation, migration) becomes the
       // live instance, but a save never replaces an instance others already hold.
       if (!this.projectCache.has(project.filePath)) {
         this.projectCache.set(project.filePath, Promise.resolve(project))
       }
+      if (this.rereads.delete(project)) this.scheduleProjectReload(project.filePath)
       this.emitChange(project.filePath)
     } catch (e) {
       // Merge the snapshot back so the next save retries.
@@ -799,29 +1038,49 @@ export class ProjectStore implements TaskSource {
     }
     if (dirty.size === 0) return
 
-    const jobs: { task: Task; parentTask: Task | null; path: string; kind: DirtyKind }[] = []
     const targetPaths = new Set<string>()
     // The batch below writes in parallel, so a task whose file is still being created has
     // no filePath when its parent is serialized. Its planned path stands in for one.
     const planned = new Map<string, string>()
     let hasArchived = false
-    for (const [id, kind] of dirty) {
+    const links: ForeignLink[] = []
+    // Also visits the notes added below, whose own names may no longer match either.
+    for (const [id] of dirty) {
       const entry = project.taskIndex.get(id)
       if (!entry) continue // deleted after being marked dirty
-      const { task, parentId } = entry
+      const { task } = entry
       const targetFolder = task.archived ? normalizePath(folder + '/Archive') : folder
       if (task.archived) hasArchived = true
       // A task with no file yet is named after its title, numbered when another note
       // holds that name; a task that has one keeps it until its title says otherwise.
       const path = task.filePath
-        ? normalizePath(resolveTaskPath(task, targetFolder, task.filePath))
+        ? this.freeTaskPath(task, targetFolder, task.filePath, targetPaths)
         : this.uniqueChildPath(targetFolder, taskFileName(task.title), targetPaths)
       // Two files resolving to one name would race below into a generic create error;
       // catching it here keeps the typed one.
       if (targetPaths.has(path)) throw new TaskFileNameConflictError(path)
       targetPaths.add(path)
       planned.set(id, path)
-      jobs.push({ task, parentTask: parentId ? findTaskById(project, parentId) : null, path, kind })
+
+      // A note that gets a new name takes the links to it along.
+      if (task.filePath && task.filePath !== path) {
+        for (const [other, kind] of this.linkingTasks(project, task)) {
+          if (dirty.get(other) !== 'full') dirty.set(other, kind)
+        }
+        links.push(...this.dependencyLinksElsewhere(project, task))
+      }
+    }
+    const jobs: { task: Task; parentTask: Task | null; path: string; kind: DirtyKind }[] = []
+    for (const [id, kind] of dirty) {
+      const entry = project.taskIndex.get(id)
+      const path = planned.get(id)
+      if (!entry || path === undefined) continue
+      jobs.push({
+        task: entry.task,
+        parentTask: entry.parentId ? findTaskById(project, entry.parentId) : null,
+        path,
+        kind
+      })
     }
     if (hasArchived) await this.ensureFolder(normalizePath(folder + '/Archive'))
 
@@ -837,10 +1096,66 @@ export class ProjectStore implements TaskSource {
         if (r.status === 'rejected') errors.push(r.reason instanceof Error ? r.reason : new Error(String(r.reason)))
       }
     }
+    await this.rewriteForeignLinks(links)
     if (errors.length) {
       const typed = errors.find((e) => e instanceof TaskFileNameConflictError || e instanceof UnreadableNoteError)
       if (errors.length === 1 && typed) throw typed
       throw new Error(`Failed to save ${errors.length} task(s): ${errors.map((e) => e.message).join('; ')}`)
+    }
+  }
+
+  /**
+   * Where a task that has a note goes. One renamed by hand keeps its name while another
+   * note holds the one its title asks for, rather than keep the project from being saved.
+   */
+  private freeTaskPath(task: Task, folder: string, previousPath: string, claimed: ReadonlySet<string>): string {
+    const path = normalizePath(resolveTaskPath(task, folder, previousPath))
+    if (path === previousPath || folderOf(previousPath) !== folder) return path
+    const holder = findIgnoringCase(this.app, path)
+    return claimed.has(path) || (holder && holder.path !== previousPath) ? previousPath : path
+  }
+
+  /** The tasks of the project whose notes link to this one, and what of them that link needs written. */
+  private linkingTasks(project: Project, task: Task): Map<string, DirtyKind> {
+    const linking = new Map<string, DirtyKind>()
+    for (const other of project.taskIndex.values()) {
+      if (other.task.dependencies.includes(task.id)) linking.set(other.task.id, 'fm')
+    }
+    const parentId = findParentId(project, task.id)
+    if (parentId) linking.set(parentId, 'full')
+    for (const sub of task.subtasks) linking.set(sub.id, 'full')
+    return linking
+  }
+
+  /** The links by which tasks of other projects wait on this one, read while they still resolve. */
+  private dependencyLinksElsewhere(project: Project, task: Task): ForeignLink[] {
+    const links: ForeignLink[] = []
+    for (const id of this.index?.dependentsMap().get(task.id) ?? []) {
+      const path = project.taskIndex.has(id) ? undefined : this.index?.task(id)?.path
+      const file = path ? this.app.vault.getAbstractFileByPath(path) : null
+      if (!(file instanceof TFile)) continue
+      const raw: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.dependencies
+      if (!Array.isArray(raw)) continue
+      const old = raw.filter((entry) => isRefLink(entry) && refToPath(this.app, entry, file.path) === task.filePath)
+      if (old.length > 0) links.push({ file, old, task, previousPath: task.filePath })
+    }
+    return links
+  }
+
+  private async rewriteForeignLinks(links: ForeignLink[]): Promise<void> {
+    for (const { file, old, task, previousPath } of links) {
+      if (!task.filePath || task.filePath === previousPath) continue
+      const link = refLink(this.app, task.filePath, task.title, file.path)
+      try {
+        await this.ownWrite(file.path, () =>
+          this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+            if (!Array.isArray(fm.dependencies)) return
+            fm.dependencies = fm.dependencies.map((entry: unknown) => (old.includes(entry) ? link : entry))
+          })
+        )
+      } catch (e) {
+        console.error(`[PM] Failed to update the link to "${task.title}" in "${file.path}":`, e)
+      }
     }
   }
 
@@ -854,6 +1169,9 @@ export class ProjectStore implements TaskSource {
   ): Promise<void> {
     const previousPath = task.filePath
     const renamed = previousPath !== undefined && previousPath !== filePath
+    // Taken before the write: a change that comes in during it is not on disk yet.
+    const state = fieldState(task)
+    const textKnown = this.hydratedBodies.has(task)
 
     try {
       if (kind === 'fm' && previousPath && !renamed) {
@@ -867,6 +1185,9 @@ export class ProjectStore implements TaskSource {
               Object.assign(fm, next, foreign)
             })
           )
+          // The text is not part of this write.
+          const before = this.synced.get(task)
+          this.synced.set(task, before ? { ...state, description: before.description } : state)
           return
         }
         // File is missing; fall through and recreate it.
@@ -917,7 +1238,9 @@ export class ProjectStore implements TaskSource {
         await this.ownWrite(filePath, () => this.app.vault.create(filePath, content))
       }
       task.filePath = filePath
-      this.hydratedBodies.add(task)
+      this.synced.set(task, state)
+      if (textKnown) this.hydratedBodies.add(task)
+      else this.rememberText(task)
 
       if (renamed && previousPath) {
         const oldFile = this.app.vault.getAbstractFileByPath(previousPath)
@@ -940,6 +1263,8 @@ export class ProjectStore implements TaskSource {
 
   /** Pre-flight check so callers can surface the conflict inline instead of on save. */
   findTaskFileConflict(project: Project, task: Task): TaskFileNameConflictError | null {
+    // A note keeps its name until the title changes, whoever holds the one that would match.
+    if (findTaskById(project, task.id)?.title === task.title) return null
     const baseFolder = projectTaskFolder(this.app, project.filePath)
     const folder = task.archived ? normalizePath(baseFolder + '/Archive') : baseFolder
     const desired = normalizePath(resolveTaskPath(task, folder, task.filePath))
@@ -1171,6 +1496,11 @@ export class ProjectStore implements TaskSource {
   }
 
   async duplicateTask(project: Project, sourceId: string, includeSubtasks: boolean): Promise<Task | null> {
+    const original = findTaskById(project, sourceId)
+    if (!original) return null
+    await this.loadTaskBody(original)
+    if (includeSubtasks) for (const { task } of flattenTasks(original.subtasks)) await this.loadTaskBody(task)
+    // The project may have been read again while the texts were.
     const source = findTaskById(project, sourceId)
     if (!source) return null
     const copy = cloneTaskSubtree(source, includeSubtasks)
@@ -1286,6 +1616,10 @@ export class ProjectStore implements TaskSource {
     newParentId: string | null = null
   ): Promise<void> {
     if (from.filePath === to.filePath) return
+    await this.busy(from, () => this.busy(to, () => this.handOver(from, to, taskId, newParentId)))
+  }
+
+  private async handOver(from: Project, to: Project, taskId: string, newParentId: string | null): Promise<void> {
     const task = findTaskById(from, taskId)
     if (!task) return
 
@@ -1434,7 +1768,13 @@ export class ProjectStore implements TaskSource {
       if (!prev) {
         this.hydratedBodies.add(task)
         this.markDirty(project, [task.id], 'full')
-      } else if (prev.title !== task.title) {
+        continue
+      }
+      // A changed subtask comes in as a copy of the live one, its text included.
+      if (this.hydratedBodies.has(prev)) this.hydratedBodies.add(task)
+      const state = this.synced.get(prev)
+      if (state) this.synced.set(task, state)
+      if (prev.title !== task.title) {
         this.markDirty(project, [task.id], 'full')
       } else if (prev.status !== task.status || prev.completed !== task.completed || prev.progress !== task.progress) {
         this.markDirty(project, [task.id], 'fm')
@@ -1489,6 +1829,10 @@ export class ProjectStore implements TaskSource {
   }
 
   async deleteTasks(project: Project, taskIds: string[]): Promise<void> {
+    await this.busy(project, () => this.trashTasks(project, taskIds))
+  }
+
+  private async trashTasks(project: Project, taskIds: string[]): Promise<void> {
     const folder = projectTaskFolder(this.app, project.filePath)
     const dirtyParents = new Set<string>()
     for (const id of taskIds) {
@@ -1506,35 +1850,49 @@ export class ProjectStore implements TaskSource {
     await this.saveProject(project)
   }
 
+  /** Moves the notes of these tasks and their subtasks, and has every link one breaks written again. */
+  private async moveWithLinks(project: Project, taskIds: string[], move: (taskId: string) => Promise<void>) {
+    const linkTo = ({ filePath, title }: Task): string | null =>
+      filePath ? refLink(this.app, filePath, title, project.filePath) : null
+    const tasks = taskIds.map((id) => findTaskById(project, id)).filter((task): task is Task => task !== null)
+    const before = flattenTasks(tasks).map(({ task }) => ({
+      task,
+      link: linkTo(task),
+      elsewhere: this.dependencyLinksElsewhere(project, task)
+    }))
+    for (const id of taskIds) await move(id)
+    for (const { task, link, elsewhere } of before) {
+      if (linkTo(task) === link) continue
+      for (const [id, kind] of this.linkingTasks(project, task)) this.markDirty(project, [id], kind)
+      await this.rewriteForeignLinks(elsewhere)
+    }
+  }
+
   async archiveTask(project: Project, taskId: string): Promise<void> {
-    await doArchiveTask(this.app, project, taskId, (path) => this.markSelfWrite(path))
-    await this.saveProject(project)
+    await this.archiveTasks(project, [taskId])
   }
 
   /** Archives several tasks, and their subtrees, in one save. */
   async archiveTasks(project: Project, taskIds: string[]): Promise<void> {
-    for (const taskId of taskIds) {
-      await doArchiveTask(this.app, project, taskId, (path) => this.markSelfWrite(path))
-    }
-    await this.saveProject(project)
+    await this.busy(project, async () => {
+      await this.moveWithLinks(project, taskIds, (id) =>
+        doArchiveTask(this.app, project, id, (path) => this.markSelfWrite(path))
+      )
+      await this.saveProject(project)
+    })
   }
 
   async unarchiveTask(project: Project, taskId: string): Promise<void> {
-    await doUnarchiveTask(this.app, project, taskId, (path) => this.markSelfWrite(path))
-    await this.saveProject(project)
+    await this.busy(project, async () => {
+      await this.moveWithLinks(project, [taskId], (id) =>
+        doUnarchiveTask(this.app, project, id, (path) => this.markSelfWrite(path))
+      )
+      await this.saveProject(project)
+    })
   }
 
   async deleteTask(project: Project, taskId: string): Promise<void> {
-    const parentId = findParentId(project, taskId)
-    const task = findTaskById(project, taskId)
-    if (task) {
-      await this.deleteTaskFiles(task, projectTaskFolder(this.app, project.filePath))
-      indexRemoveSubtree(project, task)
-    }
-    deleteTaskFromTree(project.tasks, taskId)
-    // The parent's Subtasks list shrinks.
-    if (parentId) this.markDirty(project, [parentId], 'full')
-    await this.saveProject(project)
+    await this.deleteTasks(project, [taskId])
   }
 
   private async deleteTaskFiles(task: Task, folder: string): Promise<void> {
@@ -1572,14 +1930,7 @@ export class ProjectStore implements TaskSource {
   }
 
   private uniqueChildPath(folder: string, fileName: string, claimed?: ReadonlySet<string>): string {
-    const dot = fileName.lastIndexOf('.')
-    const base = dot > 0 ? fileName.slice(0, dot) : fileName
-    const ext = dot > 0 ? fileName.slice(dot) : ''
-    let candidate = normalizePath(`${folder}/${base}${ext}`)
-    for (let n = 1; claimed?.has(candidate) || findIgnoringCase(this.app, candidate); n++) {
-      candidate = normalizePath(`${folder}/${base} ${n}${ext}`)
-    }
-    return candidate
+    return freeChildPath(this.app, folder, fileName, claimed)
   }
 
   async deleteProject(project: Project): Promise<void> {

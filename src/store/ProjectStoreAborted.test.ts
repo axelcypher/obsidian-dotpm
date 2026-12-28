@@ -169,7 +169,24 @@ describe('a write cut off half-way', () => {
     expect(note('cut-off')).toBe(cutOff)
   })
 
-  it.fails('BUG DP-16: a task whose move was cut off is listed under its old and its new parent', async () => {
+  it('lists a task once although its old parent still names it after it went to the top level', async () => {
+    await add('child', 'alpha')
+    const old = note('alpha')
+    await store.moveTask(project, 'child', null)
+    const parent = vault.getMarkdownFiles().find((file) => file.basename === 'alpha')
+    if (!parent) throw new Error('no note of the old parent')
+    await vault.modify(parent, old)
+
+    const loaded = await afterRestart()
+
+    expect(flattenTasks(loaded.tasks).map(({ task, parentId }) => [task.id, parentId])).toEqual([
+      ['alpha', null],
+      ['beta', null],
+      ['child', null]
+    ])
+  })
+
+  it('lists a task whose move was cut off under its new parent only', async () => {
     await add('child', 'alpha')
     const release = failWrites('alpha.md', 'Plan.md')
     await expect(store.moveTask(project, 'child', 'beta')).rejects.toThrow('disk full')

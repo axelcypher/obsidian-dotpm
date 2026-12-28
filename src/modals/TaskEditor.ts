@@ -17,6 +17,7 @@ import {
   type Project,
   type Task,
   makeTask,
+  findTaskById,
   flattenTasks,
   getDefaultStatusId,
   getDefaultPriorityId,
@@ -178,7 +179,35 @@ export class TaskEditor {
         Object.assign(patch, { [key]: this.task[key] })
       }
     }
+    if (patch.subtasks) patch.subtasks = this.mergedSubtasks()
     return patch
+  }
+
+  /**
+   * The list as it stands in the project now, with only what was added, removed or changed
+   * here applied. Saving the copy instead would trash a subtask that came in since.
+   */
+  private mergedSubtasks(): Task[] {
+    const live = findTaskById(this.project, this.task.id)
+    if (!live) return this.task.subtasks
+    const before = new Map(this.original.subtasks.map((sub) => [sub.id, sub]))
+    const edited = new Map(this.task.subtasks.map((sub) => [sub.id, sub]))
+    const merged: Task[] = []
+    for (const sub of live.subtasks) {
+      const old = before.get(sub.id)
+      const draft = edited.get(sub.id)
+      if (!old) merged.push(sub)
+      else if (draft) {
+        const patch: Partial<Task> = {}
+        for (const key of Object.keys(draft) as (keyof Task)[]) {
+          if (key === 'subtasks' || JSON.stringify(draft[key]) === JSON.stringify(old[key])) continue
+          Object.assign(patch, { [key]: draft[key] })
+        }
+        merged.push(Object.keys(patch).length > 0 ? { ...sub, ...patch } : sub)
+      }
+    }
+    const listed = new Set(merged.map((sub) => sub.id))
+    return [...merged, ...this.task.subtasks.filter((sub) => !before.has(sub.id) && !listed.has(sub.id))]
   }
 
   private async runPersist(): Promise<void> {
@@ -214,6 +243,28 @@ export class TaskEditor {
   private openLinkedTask(filePath: string): void {
     this.leave()
     void openTaskByPath(this.plugin, filePath)
+  }
+
+  /**
+   * Saves what was typed before the task goes to or from the archive, as closing would.
+   * False when it cannot be saved: the editor then stays open with the text in it.
+   */
+  private async saveBeforeArchiving(): Promise<boolean> {
+    if (!this.plugin.settings.saveTaskOnClose) return true
+    if (!this.task.title.trim()) {
+      this.titleInput?.focus()
+      this.titleInput?.classList.add('pm-input-error')
+      return false
+    }
+    const conflict = this.plugin.store.findTaskFileConflict(this.project, this.task)
+    if (conflict) {
+      new Notice(t('taskEditor.notSavedConflict', { name: conflict.fileName }))
+      return false
+    }
+    await this.persistTask()
+    // The editor stays open if archiving fails, and has to be able to save again.
+    this.persistPromise = null
+    return true
   }
 
   private leave(): void {
@@ -262,6 +313,7 @@ export class TaskEditor {
           .setIcon('archive-restore')
           .onClick(
             safeAsync(async () => {
+              if (!(await this.saveBeforeArchiving())) return
               await this.plugin.store.unarchiveTask(this.project, this.task.id)
               new Notice(t('task.unarchived'))
               await this.onSave(this.task)
@@ -277,6 +329,7 @@ export class TaskEditor {
           .setIcon('archive')
           .onClick(
             safeAsync(async () => {
+              if (!(await this.saveBeforeArchiving())) return
               await this.plugin.store.archiveTask(this.project, this.task.id)
               new Notice(t('task.archived'))
               await this.onSave(this.task)

@@ -1434,7 +1434,11 @@ export class ProjectStore implements TaskSource {
       if (!prev) {
         this.hydratedBodies.add(task)
         this.markDirty(project, [task.id], 'full')
-      } else if (prev.title !== task.title) {
+        continue
+      }
+      // A changed subtask comes in as a copy of the live one, its text included.
+      if (this.hydratedBodies.has(prev)) this.hydratedBodies.add(task)
+      if (prev.title !== task.title) {
         this.markDirty(project, [task.id], 'full')
       } else if (prev.status !== task.status || prev.completed !== task.completed || prev.progress !== task.progress) {
         this.markDirty(project, [task.id], 'fm')

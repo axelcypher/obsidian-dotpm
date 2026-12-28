@@ -280,7 +280,7 @@ describe('TaskEditor', () => {
     expect(contentAt('flight')).toContain('status: "done"')
   })
 
-  it.fails('BUG DP-21: a subtask another client added while the editor was open lands in the trash', async () => {
+  it('keeps a subtask another client added while the editor was open', async () => {
     const editor = open('trip')
     await store.insertTask(project, makeTask({ id: 'visa', title: 'Visa', type: 'subtask' }), 'trip')
     tick(editor.el, 'Flight')
@@ -290,7 +290,7 @@ describe('TaskEditor', () => {
     expect(notes()).toContain('visa')
   })
 
-  it.fails('BUG DP-21: a value another client gave a subtask while the editor was open is taken back', async () => {
+  it('keeps a value another client gave a subtask while the editor was open', async () => {
     const editor = open('trip')
     await store.updateTask(project, 'hotel', { due: '2027-03-01' })
     tick(editor.el, 'Flight')
@@ -298,6 +298,19 @@ describe('TaskEditor', () => {
     await editor.close()
 
     expect(task('hotel').due).toBe('2027-03-01')
+  })
+
+  it('keeps the text and the new title another client gave a subtask that is ticked here', async () => {
+    const editor = open('trip')
+    await store.updateTask(project, 'flight', { title: 'Night flight', description: 'Seat 12A' })
+    tick(editor.el, 'Flight')
+    remove(editor.el, 'Hotel')
+
+    await editor.close()
+
+    expect(notes()).toEqual(['night-flight', 'taxes', 'trip'])
+    expect(contentAt('night-flight')).toContain('Seat 12A')
+    expect(contentAt('night-flight')).toContain('status: "done"')
   })
 
   it('keeps the old title and says so when another note holds the new one', async () => {
@@ -336,7 +349,7 @@ describe('TaskEditor', () => {
     expect(notes()).not.toContain('taxes')
   })
 
-  it.fails('BUG DP-32: archiving a task from the menu drops what was typed in the editor', async () => {
+  it('saves what was typed before archiving a task from the menu', async () => {
     const editor = open('taxes')
     type(editor.el, '.pm-modal-description', 'Receipts are in the blue folder')
     editor.el.querySelector<HTMLElement>('.pm-te-header-btn')?.click()
@@ -344,6 +357,19 @@ describe('TaskEditor', () => {
     await settled()
 
     expect(contentAt('Archive/taxes')).toContain('Receipts are in the blue folder')
+  })
+
+  it('does not archive a task whose edits cannot be saved, and keeps them in the editor', async () => {
+    const editor = open('taxes')
+    type(editor.el, '.pm-te-title', 'Trip')
+    type(editor.el, '.pm-modal-description', 'Receipts are in the blue folder')
+    editor.el.querySelector<HTMLElement>('.pm-te-header-btn')?.click()
+    await obsidian.menu.get(t('common.archive'))?.()
+    await settled()
+
+    expect(notes()).toContain('taxes')
+    expect(obsidian.notices).toEqual([t('taskEditor.notSavedConflict', { name: 'trip' })])
+    expect(editor.el.querySelector<HTMLTextAreaElement>('.pm-modal-description')?.value).toContain('blue folder')
   })
 
   it.fails('BUG DP-23: a task renamed in the window and moved to a tab opens under its old, gone name', async () => {

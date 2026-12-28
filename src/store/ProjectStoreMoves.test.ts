@@ -176,7 +176,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(loaded.tasks[0].subtasks.map((task) => task.id)).toEqual(['one', 'two'])
     })
 
-    it.fails('BUG DP-6: a sub-project drops out of its parent when the parent is renamed', async () => {
+    it('keeps a sub-project under its parent when the parent is renamed', async () => {
       const child = await store.createProject('Garden', 'Projects/Plan', { parentPath: PLAN })
 
       await store.updateProject(project, { title: 'House' })

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Closing the task editor no longer trashes a subtask, or takes back a change to one, that came from elsewhere while it was open, and archiving a task from the editor saves what was typed first
+- Renaming or moving the folder of an open project no longer leaves the plugin writing a second copy at the old place, and renaming a project no longer drops its sub-projects out of it
 
 ## [2.14.1] - 2026-12-25
 

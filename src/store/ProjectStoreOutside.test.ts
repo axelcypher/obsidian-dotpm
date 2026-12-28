@@ -251,7 +251,7 @@ describe('changes made outside the plugin', () => {
     )
   })
 
-  it.fails('BUG DP-7: a loaded project does not follow its renamed folder and is written again at the old place', async () => {
+  it('follows a loaded project whose folder is renamed', async () => {
     const folder = app.vault.getAbstractFileByPath('Projects/Plan')
     if (!folder) throw new Error('no project folder')
     await app.vault.rename(folder, 'Done/Plan')
@@ -261,6 +261,43 @@ describe('changes made outside the plugin', () => {
 
     expect(paths()).toEqual(['Done/Plan/Plan.md', 'Done/Plan/_tasks/alpha.md', 'Done/Plan/_tasks/beta.md'])
     expect(contentAt('Done/Plan/_tasks/alpha.md')).toContain('status: "done"')
+  })
+
+  it('follows a renamed folder with what is being saved and what lies deeper in it', async () => {
+    const shed = await store.createProject('Shed', 'Projects/Plan', { parentPath: PLAN })
+    const folder = app.vault.getAbstractFileByPath('Projects/Plan')
+    if (!folder) throw new Error('no project folder')
+
+    const saving = store.updateTask(project, 'alpha', { status: 'done' })
+    await app.vault.rename(folder, 'Done/House')
+    await saving
+    await vi.advanceTimersByTimeAsync(1000)
+    await store.insertTask(shed, makeTask({ id: 'roof', title: 'roof' }))
+    await store.updateTask(project, 'beta', { status: 'done' })
+
+    expect(paths()).toEqual([
+      'Done/House/Plan.md',
+      'Done/House/Shed/Shed.md',
+      'Done/House/Shed/_tasks/roof.md',
+      'Done/House/_tasks/alpha.md',
+      'Done/House/_tasks/beta.md'
+    ])
+    expect(contentAt('Done/House/_tasks/alpha.md')).toContain('status: "done"')
+    expect(contentAt('Done/House/Shed/Shed.md')).toContain('parent: "[[Done/House/Plan]]"')
+  })
+
+  it('keeps the sub-projects at every depth when the project note is renamed by hand', async () => {
+    const shed = await store.createProject('Shed', 'Projects/Plan', { parentPath: PLAN })
+    await store.createProject('Shelf', 'Projects/Plan/Shed', { parentPath: shed.filePath })
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    await app.fileManager.renameFile(fileAt(PLAN), 'Projects/Plan/House.md')
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const next = new ProjectStore(app, () => SETTINGS)
+    const parentOf = async (path: string) => (await next.loadProjectByPath(path))?.parentPath
+    expect(await parentOf('Projects/House/Shed/Shed.md')).toBe('Projects/House/House.md')
+    expect(await parentOf('Projects/House/Shed/Shelf/Shelf.md')).toBe('Projects/House/Shed/Shed.md')
   })
 
   it.fails('BUG DP-10: a note renamed by hand blocks its project once a namesake holds the name of its title', async () => {

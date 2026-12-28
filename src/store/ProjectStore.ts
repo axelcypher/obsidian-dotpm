@@ -305,6 +305,8 @@ export class ProjectStore implements TaskSource {
           window.setTimeout(() => {
             void this.followProjectRename(oldPath, file.path)
           }, 0)
+        } else {
+          void this.followFolderRename(oldPath, file.path)
         }
         this.syncPath(file.path)
         this.syncPath(oldPath)
@@ -321,10 +323,91 @@ export class ProjectStore implements TaskSource {
     if (!this.projectCache.has(oldPath) && !this.isProjectNote(newPath)) return
     try {
       const oldTaskFolder = projectTaskFolder(this.app, oldPath)
-      const notePath = await keepProjectStorageWithNote(this.app, oldPath, newPath, (p) => this.markSelfWrite(p))
-      await this.rekeyProject(oldPath, notePath, oldTaskFolder)
+      await this.moveStorageWithNote(oldPath, newPath, oldTaskFolder)
     } catch (e) {
       console.error(`[PM] Failed to move the task folder for "${newPath}":`, e)
+    }
+  }
+
+  /** Brings a renamed note's folder, the live projects in it and the links of its sub-projects up to date. */
+  private async moveStorageWithNote(oldPath: string, newPath: string, oldTaskFolder: string): Promise<void> {
+    // Read before the folder moves: the parent links in it stop resolving once it has.
+    const folder = folderOf(newPath)
+    const links = (await this.parentLinks()).filter(
+      ({ parent }) => parent === oldPath || parent === newPath || (folder !== '' && parent.startsWith(`${folder}/`))
+    )
+    const notePath = await keepProjectStorageWithNote(this.app, oldPath, newPath, (p) => this.markSelfWrite(p))
+    await this.rekeyProject(oldPath, notePath, oldTaskFolder)
+
+    const target = folderOf(notePath)
+    if (target !== folder) await this.followFolderRename(folder, target)
+    const moved = (path: string): string =>
+      target !== folder && path.startsWith(`${folder}/`) ? target + path.slice(folder.length) : path
+    for (const { child, parent } of links) {
+      const parentPath = parent === oldPath || parent === newPath ? notePath : moved(parent)
+      try {
+        await this.repointMovedParent(moved(child), parentPath)
+      } catch (e) {
+        console.error(`[PM] Failed to point "${child}" at its moved parent:`, e)
+      }
+    }
+  }
+
+  /** Every project with a parent, as far as the index or a live project knows. */
+  private async parentLinks(): Promise<{ child: string; parent: string }[]> {
+    const links = new Map<string, string>()
+    for (const ref of this.index?.projectRefs(true) ?? []) {
+      if (ref.parentPath) links.set(ref.path, ref.parentPath)
+    }
+    for (const [path, cached] of this.projectCache) {
+      const parent = (await cached)?.parentPath
+      if (parent) links.set(path, parent)
+    }
+    return [...links].map(([child, parent]) => ({ child, parent }))
+  }
+
+  /** Leaves the note alone when its link still leads to the parent, as a bare name does. */
+  private async repointMovedParent(childPath: string, parentPath: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(childPath)
+    if (!(file instanceof TFile)) return
+    const raw: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.parent
+    if (resolveVaultLink(this.app, raw, childPath) !== parentPath) {
+      await this.repointProjectParent(childPath, parentPath)
+      return
+    }
+    const live = await this.projectCache.get(childPath)
+    if (live) live.parentPath = parentPath
+  }
+
+  /** Obsidian reports a renamed folder alone, so the live projects inside it are moved along here. */
+  private async followFolderRename(from: string, to: string): Promise<void> {
+    const moved = (path: string): string => (path.startsWith(`${from}/`) ? to + path.slice(from.length) : path)
+    const isNote = (path: string): boolean => this.app.vault.getAbstractFileByPath(path) instanceof TFile
+    const relocate = (project: Project, path: string): void => {
+      project.filePath = path
+      for (const { task } of flattenTasks(project.tasks)) {
+        if (task.filePath && isNote(moved(task.filePath))) task.filePath = moved(task.filePath)
+      }
+    }
+
+    // A note that is not at its place in the new folder is being renamed itself, and the
+    // rename that moved the folder for it sees to its project.
+    const keys = [...this.projectCache.keys()].filter((key) => moved(key) !== key && isNote(moved(key)))
+    await Promise.all(
+      keys.map(async (key) => {
+        const path = moved(key)
+        const cached = this.rekeyCache(key, path)
+        const project = await cached
+        if (!project) return
+        relocate(project, path)
+        // A save or a read that was under way may still have put an old path back.
+        await this.queue(path, async () => relocate(project, path))
+        this.emitChange(path)
+      })
+    )
+    for (const cached of this.projectCache.values()) {
+      const project = await cached
+      if (project?.parentPath && isNote(moved(project.parentPath))) project.parentPath = moved(project.parentPath)
     }
   }
 
@@ -337,8 +420,16 @@ export class ProjectStore implements TaskSource {
   /** Moves the live project, its queue, its pending writes and its task paths onto the note's new path. */
   private async rekeyProject(oldPath: string, newPath: string, oldTaskFolder: string): Promise<void> {
     if (oldPath === newPath) return
+    const project = await this.rekeyCache(oldPath, newPath)
+    if (!project) return
+    project.filePath = newPath
+    this.followTaskFolder(project, oldTaskFolder)
+    this.emitChange(newPath)
+  }
+
+  private rekeyCache(oldPath: string, newPath: string): Promise<Project | null> | undefined {
     const cached = this.projectCache.get(oldPath)
-    if (!cached) return
+    if (!cached) return undefined
     this.projectCache.delete(oldPath)
     this.projectCache.set(newPath, cached)
     const dirty = this.dirtyTasks.get(oldPath)
@@ -351,11 +442,7 @@ export class ProjectStore implements TaskSource {
       this.saveQueues.delete(oldPath)
       this.saveQueues.set(newPath, queued)
     }
-    const project = await cached
-    if (!project) return
-    project.filePath = newPath
-    this.followTaskFolder(project, oldTaskFolder)
-    this.emitChange(newPath)
+    return cached
   }
 
   private followTaskFolder(project: Project, oldTaskFolder: string): void {
@@ -728,8 +815,7 @@ export class ProjectStore implements TaskSource {
     this.markSelfWrite(currentPath)
     this.markSelfWrite(target)
     await this.app.fileManager.renameFile(file, target)
-    const notePath = await keepProjectStorageWithNote(this.app, currentPath, target, (p) => this.markSelfWrite(p))
-    await this.rekeyProject(currentPath, notePath, oldTaskFolder)
+    await this.moveStorageWithNote(currentPath, target, oldTaskFolder)
   }
 
   private async doSaveProject(project: Project): Promise<void> {

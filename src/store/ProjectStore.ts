@@ -52,7 +52,7 @@ import {
 } from '@dotpm/core'
 import { archiveTask as doArchiveTask, unarchiveTask as doUnarchiveTask } from './ArchiveOps'
 import type { VaultIndex } from './VaultIndex'
-import { refLink, refListToIds, refToId } from './refs'
+import { isRefLink, refLink, refListToIds, refToId, refToPath } from './refs'
 import {
   ensureFolder,
   findIgnoringCase,
@@ -69,6 +69,14 @@ import type { ImportNoteOptions, TaskSource } from './TaskSource'
 
 /** 'fm' writes via processFrontMatter; 'full' rewrites the body too, via vault.process. */
 type DirtyKind = 'fm' | 'full'
+
+/** A link to a task from a note of another project, as it stood before the task's note was renamed. */
+interface ForeignLink {
+  file: TFile
+  old: unknown[]
+  task: Task
+  previousPath: string | undefined
+}
 
 function patchNeedsBodyRewrite(patch: Partial<Task>): boolean {
   // `subtasks` changes the parent's `## Subtasks` list, which lives in the body.
@@ -884,13 +892,14 @@ export class ProjectStore implements TaskSource {
     }
     if (dirty.size === 0) return
 
-    const jobs: { task: Task; parentTask: Task | null; path: string; kind: DirtyKind }[] = []
     const targetPaths = new Set<string>()
     // The batch below writes in parallel, so a task whose file is still being created has
     // no filePath when its parent is serialized. Its planned path stands in for one.
     const planned = new Map<string, string>()
     let hasArchived = false
-    for (const [id, kind] of dirty) {
+    const links: ForeignLink[] = []
+    // Also visits the notes added below, whose own names may no longer match either.
+    for (const [id] of dirty) {
       const entry = project.taskIndex.get(id)
       if (!entry) continue // deleted after being marked dirty
       const { task, parentId } = entry
@@ -899,14 +908,35 @@ export class ProjectStore implements TaskSource {
       // A task with no file yet is named after its title, numbered when another note
       // holds that name; a task that has one keeps it until its title says otherwise.
       const path = task.filePath
-        ? normalizePath(resolveTaskPath(task, targetFolder, task.filePath))
+        ? this.freeTaskPath(task, targetFolder, task.filePath, targetPaths)
         : this.uniqueChildPath(targetFolder, taskFileName(task.title), targetPaths)
       // Two files resolving to one name would race below into a generic create error;
       // catching it here keeps the typed one.
       if (targetPaths.has(path)) throw new TaskFileNameConflictError(path)
       targetPaths.add(path)
       planned.set(id, path)
-      jobs.push({ task, parentTask: parentId ? findTaskById(project, parentId) : null, path, kind })
+
+      // A note that gets a new name takes the links to it along.
+      if (task.filePath && task.filePath !== path) {
+        if (parentId) dirty.set(parentId, 'full')
+        for (const sub of task.subtasks) dirty.set(sub.id, 'full')
+        for (const other of project.taskIndex.values()) {
+          if (other.task.dependencies.includes(id) && !dirty.has(other.task.id)) dirty.set(other.task.id, 'fm')
+        }
+        links.push(...this.dependencyLinksElsewhere(project, task))
+      }
+    }
+    const jobs: { task: Task; parentTask: Task | null; path: string; kind: DirtyKind }[] = []
+    for (const [id, kind] of dirty) {
+      const entry = project.taskIndex.get(id)
+      const path = planned.get(id)
+      if (!entry || path === undefined) continue
+      jobs.push({
+        task: entry.task,
+        parentTask: entry.parentId ? findTaskById(project, entry.parentId) : null,
+        path,
+        kind
+      })
     }
     if (hasArchived) await this.ensureFolder(normalizePath(folder + '/Archive'))
 
@@ -922,10 +952,54 @@ export class ProjectStore implements TaskSource {
         if (r.status === 'rejected') errors.push(r.reason instanceof Error ? r.reason : new Error(String(r.reason)))
       }
     }
+    await this.rewriteForeignLinks(links)
     if (errors.length) {
       const typed = errors.find((e) => e instanceof TaskFileNameConflictError || e instanceof UnreadableNoteError)
       if (errors.length === 1 && typed) throw typed
       throw new Error(`Failed to save ${errors.length} task(s): ${errors.map((e) => e.message).join('; ')}`)
+    }
+  }
+
+  /**
+   * Where a task that has a note goes. One renamed by hand keeps its name while another
+   * note holds the one its title asks for, rather than keep the project from being saved.
+   */
+  private freeTaskPath(task: Task, folder: string, previousPath: string, claimed: ReadonlySet<string>): string {
+    const path = normalizePath(resolveTaskPath(task, folder, previousPath))
+    if (path === previousPath || folderOf(previousPath) !== folder) return path
+    const holder = findIgnoringCase(this.app, path)
+    return claimed.has(path) || (holder && holder.path !== previousPath) ? previousPath : path
+  }
+
+  /** The links by which tasks of other projects wait on this one, read while they still resolve. */
+  private dependencyLinksElsewhere(project: Project, task: Task): ForeignLink[] {
+    const links: ForeignLink[] = []
+    for (const id of this.index?.dependentsMap().get(task.id) ?? []) {
+      const path = project.taskIndex.has(id) ? undefined : this.index?.task(id)?.path
+      const file = path ? this.app.vault.getAbstractFileByPath(path) : null
+      if (!(file instanceof TFile)) continue
+      const raw: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.dependencies
+      if (!Array.isArray(raw)) continue
+      const old = raw.filter((entry) => isRefLink(entry) && refToPath(this.app, entry, file.path) === task.filePath)
+      if (old.length > 0) links.push({ file, old, task, previousPath: task.filePath })
+    }
+    return links
+  }
+
+  private async rewriteForeignLinks(links: ForeignLink[]): Promise<void> {
+    for (const { file, old, task, previousPath } of links) {
+      if (!task.filePath || task.filePath === previousPath) continue
+      const link = refLink(this.app, task.filePath, task.title, file.path)
+      try {
+        await this.ownWrite(file.path, () =>
+          this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+            if (!Array.isArray(fm.dependencies)) return
+            fm.dependencies = fm.dependencies.map((entry: unknown) => (old.includes(entry) ? link : entry))
+          })
+        )
+      } catch (e) {
+        console.error(`[PM] Failed to update the link to "${task.title}" in "${file.path}":`, e)
+      }
     }
   }
 
@@ -1025,6 +1099,8 @@ export class ProjectStore implements TaskSource {
 
   /** Pre-flight check so callers can surface the conflict inline instead of on save. */
   findTaskFileConflict(project: Project, task: Task): TaskFileNameConflictError | null {
+    // A note keeps its name until the title changes, whoever holds the one that would match.
+    if (findTaskById(project, task.id)?.title === task.title) return null
     const baseFolder = projectTaskFolder(this.app, project.filePath)
     const folder = task.archived ? normalizePath(baseFolder + '/Archive') : baseFolder
     const desired = normalizePath(resolveTaskPath(task, folder, task.filePath))

@@ -300,7 +300,7 @@ describe('changes made outside the plugin', () => {
     expect(await parentOf('Projects/House/Shed/Shelf/Shelf.md')).toBe('Projects/House/Shed/Shed.md')
   })
 
-  it.fails('BUG DP-10: a note renamed by hand blocks its project once a namesake holds the name of its title', async () => {
+  it('saves a project with a note renamed by hand although a namesake holds the name of its title', async () => {
     await store.insertTask(project, makeTask({ id: 'second', title: 'alpha' }))
     await vi.advanceTimersByTimeAsync(60_000)
     await app.fileManager.renameFile(fileAt(`${TASKS}/alpha 1.md`), `${TASKS}/Alpha west.md`)
@@ -344,8 +344,10 @@ describe('changes made outside the plugin', () => {
       (error: unknown) => (error instanceof TaskFileNameConflictError ? 'refused' : error)
     )
     expect(['written', 'refused']).toContain(outcome)
-    expect(contentAt(`${TASKS}/West.md`)).toContain('Text of the first')
-    expect(contentAt(`${TASKS}/East.md`)).toContain('Text of the second')
+    const holding = (text: string): string[] => paths().filter((path) => contentAt(path).includes(text))
+    const [first, second] = [holding('Text of the first'), holding('Text of the second')]
+    expect([first.length, second.length]).toEqual([1, 1])
+    expect(first).not.toEqual(second)
   })
 
   it('loads a project in which two tasks name each other as parent', async () => {

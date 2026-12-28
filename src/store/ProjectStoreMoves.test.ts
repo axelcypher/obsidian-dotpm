@@ -155,7 +155,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect((await afterRestart()).project.tasks.map((task) => task.archived)).toEqual([true, true])
     })
 
-    it.fails('BUG DP-4: a task waiting on a renamed one no longer finds it after a restart', async () => {
+    it('keeps a task waiting on a renamed one waiting on it', async () => {
       await add(project, { id: 'one', title: 'One' })
       await add(project, { id: 'waiting', title: 'Waiting', dependencies: ['one'] })
 
@@ -165,7 +165,26 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect(loaded.tasks.find((task) => task.id === 'waiting')?.dependencies).toEqual(['one'])
     })
 
-    it.fails('BUG DP-4: a renamed subtask loses its place among its siblings after a restart', async () => {
+    it('keeps a task of another project waiting on a renamed one waiting on it', async () => {
+      await add(project, { id: 'one', title: 'One' })
+      const other = await store.createProject('Garden', 'Projects')
+      await add(other, { id: 'waiting', title: 'Waiting', dependencies: ['one'], description: 'Text' })
+      index.build()
+      const link = 'Projects/Garden/_tasks/waiting.md'
+      await vault.modify(
+        noteAt(link),
+        contentAt(link).replace(/dependencies: .*/, 'dependencies: ["[[one|One]]", "x"]')
+      )
+      index.build()
+
+      await store.updateTask(project, 'one', { title: 'Uno' })
+
+      const { project: loaded } = await afterRestart(other.filePath)
+      expect(loaded.tasks[0].dependencies).toEqual(['one', 'x'])
+      expect(contentAt(link)).toContain('Text')
+    })
+
+    it('keeps the place of a renamed subtask among its siblings', async () => {
       await add(project, { id: 'top', title: 'Top' })
       await add(project, { id: 'one', title: 'One' }, 'top')
       await add(project, { id: 'two', title: 'Two' }, 'top')

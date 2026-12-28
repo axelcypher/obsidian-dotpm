@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A title typed as a bare number in a note no longer keeps its project from being saved
 - A date typed as a real date into the project data spreadsheet no longer loses a day in time zones east of Greenwich
 - A task can be archived beside an archived one of the same title, so the daily archiving no longer stops at a recurring task and leaves out every project after it
+- What is changed in the plugin while a project is being read again after an edit from outside is no longer dropped, and an edit Obsidian took long to parse is no longer overwritten. Over the local API, an edit made by hand in a task note now shows up in the change feed and refuses a write based on the version before it
 
 ## [2.14.1] - 2026-12-25
 

@@ -129,7 +129,7 @@ describe('changes made outside the plugin', () => {
     expect(changed.length).toBe(saves)
   })
 
-  it.fails('BUG DP-29: an edit Obsidian has not parsed yet when the project is read again is overwritten', async () => {
+  it('keeps an edit Obsidian had not parsed yet when the project was read again', async () => {
     const cache = app.metadataCache
     const parse = cache.getFileCache.bind(cache)
     const note = fileAt(`${TASKS}/alpha.md`)
@@ -146,7 +146,7 @@ describe('changes made outside the plugin', () => {
     expect(contentAt(note.path)).toContain('priority: "high"')
   })
 
-  it.fails('BUG DP-30: what is changed or added while the project is read again vanishes without an error', async () => {
+  it('writes what is changed or added while the project is read again', async () => {
     const read = app.vault.cachedRead.bind(app.vault)
     const parse = app.metadataCache.getFileCache.bind(app.metadataCache)
     vi.spyOn(app.metadataCache, 'getFileCache').mockImplementation((file) =>
@@ -168,6 +168,63 @@ describe('changes made outside the plugin', () => {
 
     expect(paths()).toContain(`${TASKS}/delta.md`)
     expect(contentAt(`${TASKS}/alpha.md`)).toContain('2027-03-01')
+  })
+
+  describe('while the project is read again', () => {
+    /** Starts reading after an edit from elsewhere, slowly enough for a change made here to come in. */
+    async function readingAfter(change: () => Promise<unknown>): Promise<void> {
+      const read = app.vault.cachedRead.bind(app.vault)
+      vi.spyOn(app.metadataCache, 'getFileCache').mockReturnValue(null)
+      vi.spyOn(app.vault, 'cachedRead').mockImplementation(async (file) => {
+        const content = await read(file)
+        await new Promise((resolve) => window.setTimeout(resolve, 50))
+        return content
+      })
+      await change()
+      await vi.advanceTimersByTimeAsync(320)
+    }
+
+    it('keeps both when a task is changed here and in its note', async () => {
+      await readingAfter(async () => {
+        await typeInto(`${TASKS}/alpha.md`, 'Typed by hand')
+        await edit(`${TASKS}/alpha.md`, (content) => content.replace('priority: "medium"', 'priority: "high"'))
+      })
+
+      const saving = store.updateTask(project, 'alpha', { due: '2027-03-01', title: 'omega' })
+      await vi.advanceTimersByTimeAsync(60_000)
+      await saving
+
+      const note = contentAt(`${TASKS}/omega.md`)
+      expect(note).toContain('priority: "high"')
+      expect(note).toContain('2027-03-01')
+      expect(note).toContain('Typed by hand')
+    })
+
+    it('does not bring back a task deleted or archived meanwhile', async () => {
+      await readingAfter(() => typeInto(`${TASKS}/alpha.md`, 'Typed by hand'))
+
+      const changes = Promise.all([store.deleteTask(project, 'beta'), store.archiveTask(project, 'alpha')])
+      await vi.advanceTimersByTimeAsync(60_000)
+      await changes
+      await store.updateTask(project, 'alpha', { status: 'done' })
+
+      expect(project.tasks.map((task) => task.id)).toEqual(['alpha'])
+      expect(paths()).toEqual([PLAN, `${TASKS}/Archive/alpha.md`])
+      expect(contentAt(`${TASKS}/Archive/alpha.md`)).toContain('Typed by hand')
+    })
+
+    it('keeps a change that could not be written, and the edit in another note', async () => {
+      vi.spyOn(app.fileManager, 'processFrontMatter').mockRejectedValueOnce(new Error('disk full'))
+      await expect(store.updateTask(project, 'alpha', { due: '2027-03-01' })).rejects.toThrow('disk full')
+      await edit(`${TASKS}/beta.md`, (content) => content.replace('priority: "medium"', 'priority: "high"'))
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      await store.updateTask(project, 'beta', { status: 'done' })
+
+      expect(contentAt(`${TASKS}/alpha.md`)).toContain('2027-03-01')
+      expect(contentAt(`${TASKS}/beta.md`)).toContain('priority: "high"')
+      expect(contentAt(`${TASKS}/beta.md`)).toContain('status: "done"')
+    })
   })
 
   it.fails('BUG DP-31: a project taken out of the archive on another device is archived again here', async () => {

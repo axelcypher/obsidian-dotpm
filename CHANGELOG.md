@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.14.2] - 2026-12-28
+
 ### Fixed
 
 - Closing the task editor no longer trashes a subtask, or takes back a change to one, that came from elsewhere while it was open, and archiving a task from the editor saves what was typed first

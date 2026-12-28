@@ -133,13 +133,13 @@ describe('what the local API lets a client write', () => {
     expect(everything()).toEqual(before)
   })
 
-  it.fails('BUG DP-15: a refused move has already put the task under its new parent', async () => {
+  it('refuses a move beside an unknown sibling and leaves the task under its parent', async () => {
     const before = everything()
     expect(await refusal(api.moveTask('a', { parentId: 'b', before: 'nope' }))).toBe('not_found')
     expect(everything()).toEqual(before)
   })
 
-  it.fails('BUG DP-15: a refused meeting rename has already replaced the minutes', async () => {
+  it('refuses a meeting title that is taken and keeps the minutes', async () => {
     const before = everything()
     const update = { path: meetingPath, title: 'Kickoff', content: 'New text' }
     expect(await refusal(api.updateMeeting(project.id, update))).toBe('invalid')

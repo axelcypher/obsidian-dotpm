@@ -276,12 +276,22 @@ export class LocalApi implements DomainApi {
     const located = await this.locate(taskId)
     let { project, ref } = located
     const store = this.plugin.store
+    const sibling = move.before ?? move.after
+    // Before anything moves: a refused move leaves the task where it was.
+    const checkSibling = (target: Project, parentId: string | null): void => {
+      if (!sibling) return
+      if (!findTaskById(target, sibling)) notFound('sibling task', sibling)
+      if (findParentId(target, sibling) !== parentId) {
+        throw new ApiRequestError('invalid', 'before and after must name a sibling; pass parentId to re-parent first')
+      }
+    }
 
     if (move.projectId !== undefined && move.projectId !== ref.id) {
       const targetRef = this.refById(move.projectId)
       const target = await this.load(targetRef)
       const parentId = move.parentId ?? null
       if (parentId && !findTaskById(target, parentId)) notFound('parent task', parentId)
+      checkSibling(target, parentId)
       await store.moveTaskToProject(project, target, taskId, parentId)
       project = target
       ref = targetRef
@@ -290,17 +300,13 @@ export class LocalApi implements DomainApi {
       if (move.parentId && this.inSubtree(located.task, move.parentId)) {
         throw new ApiRequestError('invalid', 'a task cannot be moved under itself')
       }
+      checkSibling(project, move.parentId)
       await store.moveTask(project, taskId, move.parentId)
+    } else {
+      checkSibling(project, findParentId(project, taskId))
     }
 
-    const sibling = move.before ?? move.after
-    if (sibling) {
-      if (!findTaskById(project, sibling)) notFound('sibling task', sibling)
-      if (findParentId(project, sibling) !== findParentId(project, taskId)) {
-        throw new ApiRequestError('invalid', 'before and after must name a sibling; pass parentId to re-parent first')
-      }
-      await store.reorderTask(project, taskId, sibling, move.before ? 'before' : 'after')
-    }
+    if (sibling) await store.reorderTask(project, taskId, sibling, move.before ? 'before' : 'after')
     this.plugin.refreshViews()
     return this.serve(project, ref, this.taskOf(project, taskId))
   }
@@ -453,23 +459,22 @@ export class LocalApi implements DomainApi {
     const ref = this.refById(projectId)
     const update = parseMeetingUpdate(input)
     const file = this.meetingFile(ref, update.path)
+    let target = file.path
+    if (update.title !== undefined || update.date !== undefined) {
+      const name = sanitizeFileName(
+        meetingFileName(update.date ?? meetingDate(file.basename), update.title ?? meetingTitle(file.basename))
+      )
+      target = `${this.plugin.projectFiles.meetingsFolder(ref.path)}/${name}.md`
+      if (target !== file.path && this.plugin.app.vault.getAbstractFileByPath(target)) {
+        throw new ApiRequestError('invalid', `a meeting note named "${name}" already exists`)
+      }
+    }
     const { content } = update
     const text =
       content === undefined
         ? await this.plugin.app.vault.read(file)
         : await this.plugin.app.vault.process(file, (current) => withNoteBody(current, content))
-    if (update.title !== undefined || update.date !== undefined) {
-      const name = sanitizeFileName(
-        meetingFileName(update.date ?? meetingDate(file.basename), update.title ?? meetingTitle(file.basename))
-      )
-      const target = `${this.plugin.projectFiles.meetingsFolder(ref.path)}/${name}.md`
-      if (target !== file.path) {
-        if (this.plugin.app.vault.getAbstractFileByPath(target)) {
-          throw new ApiRequestError('invalid', `a meeting note named "${name}" already exists`)
-        }
-        await this.plugin.app.fileManager.renameFile(file, target)
-      }
-    }
+    if (target !== file.path) await this.plugin.app.fileManager.renameFile(file, target)
     return this.meeting(file, text)
   }
 

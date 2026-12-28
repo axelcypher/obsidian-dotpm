@@ -189,7 +189,7 @@ describe('what the local API lets a client write', () => {
     expect((await afterRestart().getTask(created.id)).description).toBe(description)
   })
 
-  it.fails('BUG DP-13: a custom field name with a colon makes the task note unreadable', async () => {
+  it('keeps the note readable with a colon in the name of a custom field', async () => {
     const created = await api.createTask(project.id, { title: 'Roof', customFields: { 'Costs: net': 5 } })
 
     const tasks = await afterRestart().listTasks(project.id)
@@ -197,7 +197,7 @@ describe('what the local API lets a client write', () => {
     expect(tasks.map((task) => task.id)).toContain(created.id)
   })
 
-  it.fails('BUG DP-13: a custom field list starting with null keeps the whole project from being saved', async () => {
+  it('keeps saving a project with a custom field list that starts with null', async () => {
     // Refusing the value would do as well; what must not happen is that later writes fail with it.
     await api
       .updateTask('a', { description: 'New text', customFields: { areas: [null, 'north'] } })

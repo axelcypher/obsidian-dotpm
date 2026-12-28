@@ -31,7 +31,7 @@ describe('projects whose folder is renamed in the file list', () => {
     expect(index.task('t1')?.path).toBe('Projects/Villa/Roof/_tasks/tiles.md')
   })
 
-  it.fails('BUG DP-25: a sub-project stands beside its parent, no longer archived with it, until a restart', () => {
+  it('keeps a sub-project under its parent and archived with it', () => {
     expect(index.parentOf('Projects/Villa/Roof/Roof.md')?.id).toBe('p1')
     expect(index.isArchived('Projects/Villa/Roof/Roof.md')).toBe(true)
   })

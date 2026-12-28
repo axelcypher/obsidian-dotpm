@@ -90,6 +90,7 @@ describe('TaskEditor', () => {
   let project: Project
   let settings: PMSettings
   let openTask: ReturnType<typeof vi.fn<(state: { filePath: string }) => Promise<void>>>
+  let openAsMarkdown: ReturnType<typeof vi.fn<(path: string) => Promise<void>>>
 
   beforeEach(async () => {
     obsidian.notices.length = 0
@@ -100,6 +101,7 @@ describe('TaskEditor', () => {
     app = fake.app as unknown as App
     vault = fake.vault
     settings = { ...DEFAULT_SETTINGS, autoSchedule: false }
+    openAsMarkdown = vi.fn<(path: string) => Promise<void>>(async () => undefined)
     openTask = vi.fn<(state: { filePath: string }) => Promise<void>>(async () => undefined)
     store = new ProjectStore(app, () => settings)
     project = await store.createProject('Plan', 'Projects')
@@ -136,7 +138,7 @@ describe('TaskEditor', () => {
       settings,
       store,
       router: { openTask },
-      openAsMarkdown: async () => undefined
+      openAsMarkdown
     } as unknown as PMPlugin
     const el = activeDocument.body.createDiv()
     let closed = false
@@ -198,7 +200,7 @@ describe('TaskEditor', () => {
   const remove = (el: HTMLElement, title: string): void =>
     subtaskRow(el, title).querySelector<HTMLElement>('.pm-icon-btn')?.click()
 
-  it.fails('BUG DP-22: only looking at a task rewrites its note and marks it as changed', async () => {
+  it('leaves the note alone when a task was only looked at', async () => {
     const before = contentAt('trip')
 
     await open('trip').close()
@@ -372,7 +374,7 @@ describe('TaskEditor', () => {
     expect(editor.el.querySelector<HTMLTextAreaElement>('.pm-modal-description')?.value).toContain('blue folder')
   })
 
-  it.fails('BUG DP-23: a task renamed in the window and moved to a tab opens under its old, gone name', async () => {
+  it('opens a task renamed in the window under its new name in the tab', async () => {
     const editor = open('trip')
     type(editor.el, '.pm-te-title', 'Journey')
     editor.el.querySelector<HTMLElement>('.pm-te-header-btn')?.click()
@@ -380,5 +382,15 @@ describe('TaskEditor', () => {
     await settled()
 
     expect(openTask).toHaveBeenCalledWith({ filePath: `${TASKS}/journey.md` })
+  })
+
+  it('opens the note of a task renamed in the window under its new name', async () => {
+    const editor = open('trip')
+    type(editor.el, '.pm-te-title', 'Journey')
+    editor.el.querySelector<HTMLElement>('.pm-te-header-btn')?.click()
+    await obsidian.menu.get(t('taskEditor.openAsNote'))?.()
+    await settled()
+
+    expect(openAsMarkdown).toHaveBeenCalledWith(`${TASKS}/journey.md`)
   })
 })

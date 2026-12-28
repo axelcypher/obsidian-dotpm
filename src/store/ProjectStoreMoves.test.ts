@@ -256,7 +256,7 @@ describe('notes that move, go or come in from elsewhere', () => {
       expect((await afterRestart()).project.tasks.map((task) => task.id)).toEqual(['other'])
     })
 
-    it.fails('BUG DP-33: deleting a task whose note is called Archive takes every archived task with it', async () => {
+    it('leaves the archived tasks when a task whose note is called Archive is deleted', async () => {
       await add(project, { id: 'old', title: 'Old', status: 'done' })
       await store.archiveTask(project, 'old')
       await vault.create(`${TASKS}/Archive.md`, '---\npm-task: true\nid: named\ntitle: Archive\n---\n')
@@ -265,6 +265,17 @@ describe('notes that move, go or come in from elsewhere', () => {
       await next.deleteTask(loaded, 'named')
 
       expect(taskNotes('Projects/Plan')).toEqual(['Archive/old.md'])
+    })
+
+    it('leaves the archived tasks when a task whose note is called Archive is renamed', async () => {
+      await add(project, { id: 'old', title: 'Old', status: 'done' })
+      await store.archiveTask(project, 'old')
+      await vault.create(`${TASKS}/Archive.md`, '---\npm-task: true\nid: named\ntitle: Archive\n---\n')
+      const { store: next, project: loaded } = await afterRestart()
+
+      await next.updateTask(loaded, 'named', { title: 'Papers' })
+
+      expect(taskNotes('Projects/Plan')).toEqual(['Archive/old.md', 'papers.md'])
     })
 
     it('leaves a project whose name starts the same alone', async () => {
@@ -304,13 +315,28 @@ describe('notes that move, go or come in from elsewhere', () => {
     })
   })
 
-  it.fails('BUG DP-34: a project beside its old task folder looks empty when it is named like its own folder', async () => {
+  it('finds the tasks in the old task folder of a project named like its own folder', async () => {
     await vault.create('House/House.md', '---\npm-project: true\nid: house\ntitle: House\ntaskIds: ["roof"]\n---\n')
     await vault.create('House/House_tasks/roof.md', '---\npm-task: true\nid: roof\ntitle: Roof\n---\n')
 
     const { project: loaded } = await afterRestart('House/House.md')
 
     expect(loaded.tasks.map((task) => task.id)).toEqual(['roof'])
+  })
+
+  it('keeps the tasks of such a project through a save and a new title', async () => {
+    await vault.create('House/House.md', '---\npm-project: true\nid: house\ntitle: House\ntaskIds: ["roof"]\n---\n')
+    await vault.create('House/House_tasks/roof.md', '---\npm-task: true\nid: roof\ntitle: Roof\n---\n\nTiles')
+    const { store: next, project: loaded } = await afterRestart('House/House.md')
+
+    await next.insertTask(loaded, makeTask({ id: 'door', title: 'Door' }), null)
+    expect(exists('House/House_tasks/door.md')).toBe(true)
+    await next.updateProject(loaded, { title: 'Villa' })
+    await next.updateTask(loaded, 'roof', { status: 'done' })
+
+    expect(vault.getMarkdownFiles().map((file) => file.path)).not.toContain('House/House_tasks/roof.md')
+    expect(contentAt('Villa/_tasks/roof.md')).toContain('Tiles')
+    expect((await afterRestart('Villa/Villa.md')).project.tasks.map((task) => task.id).sort()).toEqual(['door', 'roof'])
   })
 
   describe('importing', () => {

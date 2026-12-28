@@ -85,7 +85,7 @@ describe('ChangeLog', () => {
     expect(log.since(start + 7)).toEqual({ cursor: start + 7, changes: [], reset: false })
   })
 
-  it.fails('BUG DP-12: a client polling across a restart of Obsidian misses changes without being told', () => {
+  it('asks a client with a cursor from before a restart to list again', () => {
     const cursorBeforeRestart = 10
     const afterRestart = new ChangeLog()
     afterRestart.observe(project, false)
@@ -93,5 +93,6 @@ describe('ChangeLog', () => {
     afterRestart.observe(project, true)
 
     expect(afterRestart.since(cursorBeforeRestart).reset).toBe(true)
+    expect(afterRestart.since(afterRestart.cursor + 1).reset).toBe(true)
   })
 })

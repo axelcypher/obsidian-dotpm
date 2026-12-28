@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.14.3] - 2026-12-29
+
+### Fixed
+
+- Opening a task and closing it again no longer rewrites its note, and "Open in tab" and "Open as note" find the note of a task that was just renamed in the editor
+- Deleting or renaming a task whose note was named `Archive.md` by hand no longer takes the project's archived tasks with it
+- A project from before 2.0 that is named like its own folder shows its tasks again, as long as it has no `_tasks` folder yet
+- Renaming a project's folder no longer lists its sub-projects beside it until the next start
+- A project taken out of the archive on another device is no longer archived again
+- A custom field with a colon or another special character in its name, or with a list that holds empty values, no longer breaks the task note or keeps the project from being saved
+- Timesheets and participants: `_` and `*` inside a word are kept, and a column such as "Honorar" or "Stundensatz" is no longer taken for the hours when there is one for them
+- A project data spreadsheet whose column A is empty is read by the right columns
+- New minutes no longer break the properties of a meeting note that ends right after them
+- Over the local API, a client asking for changes with a cursor from before a restart is told to list again instead of getting nothing
+
 ## [2.14.2] - 2026-12-28
 
 ### Fixed

@@ -359,7 +359,7 @@ describe('changes made outside the plugin', () => {
     expect([...(loaded?.taskIndex.keys() ?? [])].sort()).toEqual(['alpha', 'beta'])
   })
 
-  it.fails('BUG DP-18: a title typed as a bare number keeps the whole project from being saved', async () => {
+  it('takes a title typed as a bare number for text', async () => {
     await edit(`${TASKS}/alpha.md`, (content) => content.replace('title: "alpha"', 'title: 2026'))
     const { store: next, project: loaded } = await afterRestart()
 

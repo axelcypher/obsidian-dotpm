@@ -389,7 +389,7 @@ describe('notes that move, go or come in from elsewhere', () => {
     })
   })
 
-  it.fails('BUG DP-8: a copy of a task that was not opened yet has no description', async () => {
+  it('copies the description of a task that was not opened yet', async () => {
     await add(project, { id: 'roof', title: 'Roof', description: 'Order the tiles' })
     const { store: next, project: loaded } = await afterRestart()
 

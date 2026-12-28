@@ -1332,6 +1332,11 @@ export class ProjectStore implements TaskSource {
   }
 
   async duplicateTask(project: Project, sourceId: string, includeSubtasks: boolean): Promise<Task | null> {
+    const original = findTaskById(project, sourceId)
+    if (!original) return null
+    await this.loadTaskBody(original)
+    if (includeSubtasks) for (const { task } of flattenTasks(original.subtasks)) await this.loadTaskBody(task)
+    // The project may have been read again while the texts were.
     const source = findTaskById(project, sourceId)
     if (!source) return null
     const copy = cloneTaskSubtree(source, includeSubtasks)

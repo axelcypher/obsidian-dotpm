@@ -74,7 +74,7 @@ describe('project data workbook', () => {
     const sheet = utils.aoa_to_sheet([
       ['Wert', 'Notiz', 'Schlüssel'],
       ['Neu GmbH', 'geändert', 'bauherr-name'],
-      [new Date(Date.UTC(2026, 10, 9)), '', 'baugenehmigung'],
+      [new Date(2026, 10, 9), '', 'baugenehmigung'],
       ['ohne Schlüssel', '', '']
     ])
     utils.book_append_sheet(book, sheet, 'Tabelle1')

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Over the local API, a refused task move no longer leaves the task under the new parent, and a refused meeting rename no longer replaces the minutes
 - A date typed as 24.12.2026 in a task note no longer stops auto-scheduling for the whole project; only that task is left out
 - A title typed as a bare number in a note no longer keeps its project from being saved
+- A date typed as a real date into the project data spreadsheet no longer loses a day in time zones east of Greenwich
 
 ## [2.14.1] - 2026-12-25
 

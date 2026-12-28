@@ -76,7 +76,11 @@ function cellText(cell: unknown): string {
 
 function sheetValue(raw: unknown): ProjectDataValue {
   if (raw === null || raw === undefined) return null
-  if (raw instanceof Date) return raw.toISOString().slice(0, 10)
+  // The day as it stands in the sheet: the library reads it as midnight local time.
+  if (raw instanceof Date) {
+    const [year, month, day] = [raw.getFullYear(), raw.getMonth() + 1, raw.getDate()]
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  }
   if (typeof raw === 'string') return raw.trim() === '' ? null : raw.trim()
   if (typeof raw === 'number' || typeof raw === 'boolean') return raw
   return null
